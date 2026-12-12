@@ -26,7 +26,13 @@ const FCM_PRIVATE_KEY = (Deno.env.get('FCM_PRIVATE_KEY') ?? '').replace(/\\n/g, 
 
 // ─── Service type → vehicle category mapping ──────────────────────────────────
 function getVehicleCategories(serviceType: string): { category: string; vehicleType: string }[] {
+    const normalized = (serviceType || '').trim().toLowerCase();
     const map: Record<string, { category: string; vehicleType: string }[]> = {
+        bike: [
+            { category: 'taxi', vehicleType: 'bike' },
+            { category: 'logistics', vehicleType: 'bike' },
+            { category: 'bike', vehicleType: 'bike' },
+        ],
         taxi_bike: [
             { category: 'taxi', vehicleType: 'bike' },
             { category: 'logistics', vehicleType: 'bike' },
@@ -37,11 +43,26 @@ function getVehicleCategories(serviceType: string): { category: string; vehicleT
             { category: 'logistics', vehicleType: 'bike' },
             { category: 'bike', vehicleType: 'bike' },
         ],
+        auto: [
+            { category: 'taxi', vehicleType: 'auto' },
+            { category: 'logistics', vehicleType: 'auto' },
+        ],
         taxi_auto: [
             { category: 'taxi', vehicleType: 'auto' },
             { category: 'logistics', vehicleType: 'auto' },
         ],
+        taxi: [
+            { category: 'taxi', vehicleType: 'cab' },
+            { category: 'taxi', vehicleType: 'car' },
+            { category: 'taxi', vehicleType: 'auto' },
+        ],
         taxi_car: [
+            { category: 'taxi', vehicleType: 'cab' },
+            { category: 'logistics', vehicleType: 'cab' },
+            { category: 'taxi', vehicleType: 'car' },
+            { category: 'logistics', vehicleType: 'car' },
+        ],
+        car: [
             { category: 'taxi', vehicleType: 'cab' },
             { category: 'logistics', vehicleType: 'cab' },
             { category: 'taxi', vehicleType: 'car' },
@@ -82,7 +103,15 @@ function getVehicleCategories(serviceType: string): { category: string; vehicleT
             { category: 'logistics', vehicleType: 'tata_ace' },
             { category: 'logistics', vehicleType: 'auto' },
         ],
+        mini_truck: [
+            { category: 'logistics', vehicleType: 'mini_truck' },
+            { category: 'logistics', vehicleType: 'tata_ace' },
+        ],
         log_truck: [
+            { category: 'logistics', vehicleType: 'truck' },
+            { category: 'logistics', vehicleType: 'pickup' },
+        ],
+        truck: [
             { category: 'logistics', vehicleType: 'truck' },
             { category: 'logistics', vehicleType: 'pickup' },
         ],
@@ -92,27 +121,33 @@ function getVehicleCategories(serviceType: string): { category: string; vehicleT
             { category: 'bike', vehicleType: 'bike' },
         ],
     };
-    return map[serviceType] ?? [];
+    return map[normalized] ?? [];
 }
 
 function getSafeServiceLabel(serviceType: string, domain: 'transport' | 'food' | 'grocery'): string {
     if (domain === 'food') return 'Food Delivery';
     if (domain === 'grocery') return 'Grocery Delivery';
     const labels: Record<string, string> = {
+        bike: 'Bike Taxi / Delivery',
         taxi_bike: 'Bike Taxi / Delivery',
         bike_taxi: 'Bike Taxi',
+        auto: 'Auto',
         taxi_auto: 'Auto',
+        taxi: 'Cab / Auto',
         taxi_car: 'Cab',
+        car: 'Cab',
         cab: 'Cab',
         log_cab: 'Cab Logistics',
         log_car: 'Cab Logistics',
         log_bike: 'Bike Delivery',
         log_mini_auto: 'Tata Ace / Mini Truck',
         log_mini_truck: 'Mini Truck',
+        mini_truck: 'Mini Truck',
         log_truck: 'Pickup Truck',
+        truck: 'Pickup Truck',
         parcel: 'Parcel Delivery',
     };
-    return labels[serviceType] ?? 'Delivery Request';
+    return labels[(serviceType || '').trim().toLowerCase()] ?? 'Delivery Request';
 }
 
 // ─── Build a JWT for Google OAuth2 (service account) ─────────────────────────
@@ -260,7 +295,7 @@ async function sendFcmPush(
                 notification: {
                     channel_id: 'bookings',
                     sound: 'booking_alert.wav',
-                    color: '#1565C0',
+                    color: '#9E00B5',
                     visibility: 'PUBLIC',
                     notification_priority: 'PRIORITY_MAX',
                     default_vibrate_timings: false,
@@ -316,8 +351,9 @@ Deno.serve(async (req: Request) => {
             return new Response('Method Not Allowed', { status: 405 });
         }
 
-        const authHeader = req.headers.get('Authorization');
-        if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        const authHeader = req.headers.get('Authorization') || '';
+        const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+        if (!token) {
             return new Response('Unauthorized', { status: 401 });
         }
 
@@ -333,6 +369,15 @@ Deno.serve(async (req: Request) => {
         }
 
         const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+        const isServiceRoleCall = token === SUPABASE_SERVICE_ROLE_KEY;
+        let callerUserId: string | null = null;
+        if (!isServiceRoleCall) {
+            const { data: userRes, error: authErr } = await supabase.auth.getUser(token);
+            if (authErr || !userRes?.user?.id) {
+                return new Response('Unauthorized', { status: 401 });
+            }
+            callerUserId = userRes.user.id;
+        }
 
         let domain: 'transport' | 'food' | 'grocery' = 'transport';
         let enrichedRecord: any = record;
@@ -340,24 +385,34 @@ Deno.serve(async (req: Request) => {
         if (tableName === 'orders' || record.store_type === 'food' || record.store_type === 'grocery') {
             domain = record.store_type === 'grocery' ? 'grocery' : 'food';
 
-            // Duplicate prevention: only trigger when order enters 'preparing' status
-            if (record.status !== 'preparing') {
-                return new Response('Order not in preparing state', { status: 200 });
+            // Trigger when order enters 'preparing' or 'ready' status
+            if (!['preparing', 'ready'].includes(record.status)) {
+                return new Response('Order not in preparing/ready state', { status: 200 });
             }
-            if (eventType === 'UPDATE' && oldRecord?.status === 'preparing') {
-                return new Response('Duplicate preparing update ignored', { status: 200 });
+            if (eventType === 'UPDATE' && ['preparing', 'ready'].includes(oldRecord?.status)) {
+                return new Response('Duplicate dispatch update ignored', { status: 200 });
             }
 
             if (!isDryRun) {
-                // Re-verify live order state in DB (note: do not select non-existent orders.driver_id)
                 const { data: liveOrder } = await supabase
                     .from('orders')
-                    .select('id, status, store_type, delivery_fee, delivery_address, distance_km, store_lat, store_lng, store:stores(name, address, latitude, longitude)')
+                    .select('id, user_id, store_id, driver_id, status, store_type, delivery_fee, delivery_address, distance_km, store_lat, store_lng, store:stores(name, address, latitude, longitude)')
                     .eq('id', record.id)
                     .maybeSingle();
 
-                if (!liveOrder || liveOrder.status !== 'preparing') {
-                    return new Response('Order already claimed or no longer preparing', { status: 200 });
+                if (!liveOrder || !['preparing', 'ready'].includes(liveOrder.status) || liveOrder.driver_id) {
+                    return new Response('Order already claimed or no longer dispatchable', { status: 200 });
+                }
+
+                if (!isServiceRoleCall && callerUserId) {
+                    const { data: callerUser } = await supabase
+                        .from('users')
+                        .select('owned_store_id')
+                        .eq('id', callerUserId)
+                        .maybeSingle();
+                    if (liveOrder.user_id !== callerUserId && callerUser?.owned_store_id !== liveOrder.store_id) {
+                        return new Response('Forbidden', { status: 403 });
+                    }
                 }
 
                 enrichedRecord = {
@@ -382,12 +437,16 @@ Deno.serve(async (req: Request) => {
                 // Re-verify live ride state in DB before sending pushes
                 const { data: liveRide } = await supabase
                     .from('rides')
-                    .select('id, status, driver_id, service_type, fare, distance_km, pickup_address, drop_address, pickup_location, details')
+                    .select('id, user_id, status, driver_id, service_type, fare, distance_km, pickup_address, drop_address, pickup_location, details')
                     .eq('id', record.id)
                     .maybeSingle();
 
                 if (!liveRide || liveRide.status !== 'pending' || liveRide.driver_id) {
                     return new Response('Ride already accepted or cancelled', { status: 200 });
+                }
+
+                if (!isServiceRoleCall && callerUserId && liveRide.user_id !== callerUserId) {
+                    return new Response('Forbidden', { status: 403 });
                 }
 
                 enrichedRecord = liveRide;
@@ -415,16 +474,24 @@ Deno.serve(async (req: Request) => {
             return new Response('DB error', { status: 500 });
         }
 
-        // Fetch drivers currently busy on an active transport ride so we don't interrupt them
-        const { data: busyRides } = await supabase
-            .from('rides')
-            .select('driver_id')
-            .in('status', ['accepted', 'picked_up', 'on_ride'])
-            .not('driver_id', 'is', null);
+        // Fetch drivers currently busy on an active transport ride OR active food/grocery delivery
+        const [{ data: busyRides }, { data: busyOrders }] = await Promise.all([
+            supabase
+                .from('rides')
+                .select('driver_id')
+                .in('status', ['accepted', 'picked_up', 'on_ride'])
+                .not('driver_id', 'is', null),
+            supabase
+                .from('orders')
+                .select('driver_id')
+                .eq('status', 'out_for_delivery')
+                .not('driver_id', 'is', null),
+        ]);
 
-        const busyDriverIds = new Set<string>(
-            (busyRides ?? []).map((r: any) => String(r.driver_id))
-        );
+        const busyDriverIds = new Set<string>([
+            ...(busyRides ?? []).map((r: any) => String(r.driver_id)),
+            ...(busyOrders ?? []).map((o: any) => String(o.driver_id)),
+        ]);
 
         const accessToken = await getGoogleAccessToken();
         const seenTokens = new Set<string>();
@@ -435,11 +502,11 @@ Deno.serve(async (req: Request) => {
             if (busyDriverIds.has(String(driver.id))) continue;
             if ((driver.rider_status ?? '').trim().toLowerCase() !== 'verified') continue;
 
-            const dCategory = (driver.vehicle_category ?? 'taxi').trim().toLowerCase();
-            const dVehicle = (driver.vehicle_type ?? '').trim().toLowerCase();
+            const dCategory = (driver.vehicle_category || 'taxi').trim().toLowerCase();
+            const dVehicle = (driver.vehicle_type || '').trim().toLowerCase();
 
             if (domain === 'food' || domain === 'grocery') {
-                if (dVehicle !== 'bike' && dCategory !== 'bike') continue;
+                if (!dVehicle.includes('bike') && dCategory !== 'bike') continue;
             } else {
                 const canHandle = eligibleCategories.some(
                     (ec) => ec.category === dCategory && ec.vehicleType === dVehicle

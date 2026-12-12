@@ -310,9 +310,9 @@ class DriverOverlayService : Service() {
             }
         }
 
-        // 3. If bike partner, also poll unassigned preparing food/grocery orders
+        // 3. If bike partner, also poll unassigned preparing/ready food & grocery orders
         if (isBike) {
-            val ordersUrl = "$supabaseUrl/rest/v1/orders?status=eq.preparing&store_type=in.(food,grocery)&select=id,store_type,delivery_fee,total,delivery_address,distance_km,created_at&order=created_at.desc&limit=10"
+            val ordersUrl = "$supabaseUrl/rest/v1/orders?status=in.(preparing,ready)&driver_id=is.null&store_type=in.(food,grocery)&select=id,store_type,delivery_fee,total,delivery_address,distance_km,created_at&order=created_at.desc&limit=10"
             val ordersArr = httpGetJsonArray(ordersUrl, supabaseKey)
             if (ordersArr != null) {
                 for (i in 0 until ordersArr.length()) {
@@ -558,7 +558,7 @@ class DriverOverlayService : Service() {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(20).toFloat()
                 setColor(Color.parseColor("#FFFFFF"))
-                setStroke(dp(2), Color.parseColor("#1565C0"))
+                setStroke(dp(2), Color.parseColor("#9E00B5"))
             }
             visibility = View.GONE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -573,7 +573,7 @@ class DriverOverlayService : Service() {
         }
         val serviceBadge = TextView(this).apply {
             text = "🏍️ Bike Taxi / Delivery"
-            setTextColor(Color.parseColor("#1565C0"))
+            setTextColor(Color.parseColor("#9E00B5"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)

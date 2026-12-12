@@ -95,8 +95,10 @@ export default function BookingsScreen() {
         acceptBoth
     );
 
-    // Is this driver a bike driver? (cross-category toggle only shows for bikes)
-    const isBikeDriver = (driver?.vehicle_type ?? '').trim().toLowerCase() === 'bike';
+    // Is this driver a bike driver? (cross-category toggle & food/grocery orders)
+    const isBikeDriver =
+        (driver?.vehicle_type ?? '').trim().toLowerCase().includes('bike') ||
+        (driver?.vehicle_category ?? '').trim().toLowerCase() === 'bike';
 
     const crossCategoryLabel = (driver?.vehicle_category ?? '').trim().toLowerCase() === 'taxi'
         ? '📦 Low rides? Also accept Bike Logistics'
@@ -228,7 +230,7 @@ export default function BookingsScreen() {
         channelRef.current = DriverService.subscribeToPendingRides(
             (rides) => {
                 try {
-                    if (!activeRide) setAvailableRides(rides);
+                    if (!activeRideRef.current) setAvailableRides(rides);
                 } catch (e) {
                     console.warn('Error updating available rides:', e);
                 }
@@ -241,7 +243,7 @@ export default function BookingsScreen() {
             foodChannelRef.current = FoodDriverService.subscribeToPendingOrders(
                 (orders) => {
                     try {
-                        if (!activeRide) setAvailableFoodOrders(orders);
+                        if (!activeRideRef.current) setAvailableFoodOrders(orders);
                     } catch (e) {
                         console.warn('Error updating available food:', e);
                     }
@@ -252,7 +254,7 @@ export default function BookingsScreen() {
             groceryChannelRef.current = GroceryDriverService.subscribeToPendingOrders(
                 (orders) => {
                     try {
-                        if (!activeRide) setAvailableGroceryOrders(orders);
+                        if (!activeRideRef.current) setAvailableGroceryOrders(orders);
                     } catch (e) {
                         console.warn('Error updating available grocery:', e);
                     }
@@ -319,37 +321,58 @@ export default function BookingsScreen() {
         return () => clearInterval(interval);
     }, [isOnline, activeRide, loadData]);
 
-    // ── Floating Widget Sync (Reacts to state changes) ───────────────────────
+    // ── Floating Widget Sync (Reacts to state changes across Rides, Food & Grocery) ──
     useEffect(() => {
         if (!isOnline) return;
 
-        const firstAvailable = availableRides[0];
-        
+        const firstRide = availableRides[0];
+        const firstFood = availableFoodOrders[0];
+        const firstGrocery = availableGroceryOrders[0];
+
         if (activeRide) {
-            // If there's an active ride (accepted/on_ride), keep widget quiet in active state
             NativeBridgeService.updateFloatingWidgetData(JSON.stringify({
                 status: 'searching',
                 activeRideId: activeRide.id,
             }));
-        } else if (firstAvailable && !NotificationEngine.isHandled(firstAvailable.id)) {
-            // If there's a new incoming request
+        } else if (firstRide && !NotificationEngine.isHandled(firstRide.id)) {
             NativeBridgeService.updateFloatingWidgetData(JSON.stringify({
                 status: 'order',
-                orderId: firstAvailable.id,
+                orderId: firstRide.id,
                 domain: 'transport',
-                serviceType: firstAvailable.service_type,
-                pickup: firstAvailable.pickup_address,
-                drop: firstAvailable.drop_address,
-                fare: `₹${firstAvailable.fare}`,
-                distance: firstAvailable.distance_km ? `${firstAvailable.distance_km} km` : '',
+                serviceType: firstRide.service_type,
+                pickup: firstRide.pickup_address,
+                drop: firstRide.drop_address,
+                fare: `₹${firstRide.fare}`,
+                distance: firstRide.distance_km ? `${firstRide.distance_km} km` : '',
+            }));
+        } else if (firstFood && !NotificationEngine.isHandled(firstFood.id)) {
+            NativeBridgeService.updateFloatingWidgetData(JSON.stringify({
+                status: 'order',
+                orderId: firstFood.id,
+                domain: 'food',
+                serviceType: 'food',
+                pickup: firstFood.store?.name || 'Food Store Pickup',
+                drop: firstFood.delivery_address,
+                fare: `₹${Math.round(firstFood.delivery_fee || 35)}`,
+                distance: firstFood.distance_km ? `${firstFood.distance_km} km` : '',
+            }));
+        } else if (firstGrocery && !NotificationEngine.isHandled(firstGrocery.id)) {
+            NativeBridgeService.updateFloatingWidgetData(JSON.stringify({
+                status: 'order',
+                orderId: firstGrocery.id,
+                domain: 'grocery',
+                serviceType: 'grocery',
+                pickup: firstGrocery.store?.name || 'Grocery Store Pickup',
+                drop: firstGrocery.delivery_address,
+                fare: `₹${Math.round(firstGrocery.delivery_fee || 35)}`,
+                distance: firstGrocery.distance_km ? `${firstGrocery.distance_km} km` : '',
             }));
         } else {
-            // Searching
             NativeBridgeService.updateFloatingWidgetData(JSON.stringify({
-                status: 'searching'
+                status: 'searching',
             }));
         }
-    }, [isOnline, activeRide, availableRides]);
+    }, [isOnline, activeRide, availableRides, availableFoodOrders, availableGroceryOrders]);
 
     // ── Online toggle ─────────────────────────────────────────────────────
     const toggleOnline = async (value: boolean) => {
@@ -757,24 +780,44 @@ export default function BookingsScreen() {
                                 <Text style={styles.newBadgeText}>FOOD</Text>
                             </View>
                         </View>
-                        {availableFoodOrders.map((fOrder) => (
-                            <View key={fOrder.id} style={[styles.rideCard, { borderColor: '#FF6B35' }]}>
+                        {availableFoodOrders.map((fOrder) => {
+                            const isBatch = (fOrder.batch_stops?.length ?? 0) > 1;
+                            return (
+                            <View key={fOrder.id} style={[styles.rideCard, { borderColor: isBatch ? colors.primary : '#FF6B35' }]}>
                                 <View style={styles.rideCardHeader}>
-                                    <View style={[styles.serviceTag, { backgroundColor: '#FFF7ED' }]}>
-                                        <MaterialCommunityIcons name="food-fork-drink" size={16} color="#FF6B35" />
-                                        <Text style={[styles.serviceTagLabel, { color: '#FF6B35', marginLeft: 4 }]}>Food Delivery</Text>
+                                    <View style={[styles.serviceTag, { backgroundColor: isBatch ? colors.primaryLight : '#FFF7ED' }]}>
+                                        <MaterialCommunityIcons name="food-fork-drink" size={16} color={isBatch ? colors.primary : '#FF6B35'} />
+                                        <Text style={[styles.serviceTagLabel, { color: isBatch ? colors.primary : '#FF6B35', marginLeft: 4 }]}>
+                                            {isBatch ? `${fOrder.batch_stops!.length}-Stop Batch` : 'Food Delivery'}
+                                        </Text>
                                     </View>
-                                    <Text style={[styles.rideFare, { color: '#FF6B35' }]}>₹{fOrder.delivery_fee || 35}</Text>
+                                    <Text style={[styles.rideFare, { color: isBatch ? colors.primary : '#FF6B35' }]}>₹{fOrder.delivery_fee || 35}</Text>
                                 </View>
 
                                 <View style={styles.routeSection}>
-                                    <View style={styles.routeRow}>
-                                        <View style={[styles.routeDot, { backgroundColor: '#8B5CF6' }]} />
-                                        <Text style={styles.routeAddress} numberOfLines={2}>
-                                            {fOrder.store?.name ? `${fOrder.store.name} (${fOrder.store.address})` : 'Restaurant Pickup'}
-                                        </Text>
-                                    </View>
-                                    <View style={styles.routeLine} />
+                                    {isBatch ? (
+                                        fOrder.batch_stops!.map((stop, sIdx) => (
+                                            <React.Fragment key={stop.order_id}>
+                                                <View style={styles.routeRow}>
+                                                    <View style={[styles.routeDot, { backgroundColor: colors.primary }]} />
+                                                    <Text style={styles.routeAddress} numberOfLines={2}>
+                                                        Stop {sIdx + 1}: {stop.store_name}{stop.store_address ? ` (${stop.store_address})` : ''}
+                                                    </Text>
+                                                </View>
+                                                <View style={styles.routeLine} />
+                                            </React.Fragment>
+                                        ))
+                                    ) : (
+                                        <>
+                                            <View style={styles.routeRow}>
+                                                <View style={[styles.routeDot, { backgroundColor: '#8B5CF6' }]} />
+                                                <Text style={styles.routeAddress} numberOfLines={2}>
+                                                    {fOrder.store?.name ? `${fOrder.store.name} (${fOrder.store.address})` : 'Restaurant Pickup'}
+                                                </Text>
+                                            </View>
+                                            <View style={styles.routeLine} />
+                                        </>
+                                    )}
                                     <View style={styles.routeRow}>
                                         <View style={[styles.routeDot, { backgroundColor: '#10B981' }]} />
                                         <Text style={styles.routeAddress} numberOfLines={2}>{fOrder.delivery_address}</Text>
@@ -788,13 +831,15 @@ export default function BookingsScreen() {
                                     </View>
                                     <View style={styles.statDivider} />
                                     <View style={styles.stat}>
-                                        <Feather name="dollar-sign" size={14} color="#FF6B35" />
-                                        <Text style={[styles.statText, { color: '#FF6B35' }]}>Direct Payout</Text>
+                                        <Feather name="dollar-sign" size={14} color={isBatch ? colors.primary : '#FF6B35'} />
+                                        <Text style={[styles.statText, { color: isBatch ? colors.primary : '#FF6B35' }]}>
+                                            {isBatch ? 'Full Multi-Stop Payout' : 'Direct Payout'}
+                                        </Text>
                                     </View>
                                 </View>
 
                                 <TouchableOpacity
-                                    style={[styles.acceptBtn, { backgroundColor: '#FF6B35' }, accepting === fOrder.id && styles.acceptBtnLoading]}
+                                    style={[styles.acceptBtn, { backgroundColor: isBatch ? colors.primary : '#FF6B35' }, accepting === fOrder.id && styles.acceptBtnLoading]}
                                     onPress={() => handleAcceptFood(fOrder.id)}
                                     disabled={accepting !== null}
                                     activeOpacity={0.85}
@@ -804,12 +849,15 @@ export default function BookingsScreen() {
                                     ) : (
                                         <>
                                             <Feather name="check" size={18} color={colors.white} />
-                                            <Text style={styles.acceptBtnText}>ACCEPT FOOD ORDER</Text>
+                                            <Text style={styles.acceptBtnText}>
+                                                {isBatch ? `ACCEPT ${fOrder.batch_stops!.length}-STOP BATCH` : 'ACCEPT FOOD ORDER'}
+                                            </Text>
                                         </>
                                     )}
                                 </TouchableOpacity>
                             </View>
-                        ))}
+                            );
+                        })}
                     </>
                 )}
 
@@ -822,24 +870,44 @@ export default function BookingsScreen() {
                                 <Text style={styles.newBadgeText}>GROCERY</Text>
                             </View>
                         </View>
-                        {availableGroceryOrders.map((gOrder) => (
-                            <View key={gOrder.id} style={[styles.rideCard, { borderColor: '#10B981' }]}>
+                        {availableGroceryOrders.map((gOrder) => {
+                            const isBatch = (gOrder.batch_stops?.length ?? 0) > 1;
+                            return (
+                            <View key={gOrder.id} style={[styles.rideCard, { borderColor: isBatch ? colors.primary : '#10B981' }]}>
                                 <View style={styles.rideCardHeader}>
-                                    <View style={[styles.serviceTag, { backgroundColor: '#ECFDF5' }]}>
-                                        <MaterialCommunityIcons name="shopping" size={16} color="#10B981" />
-                                        <Text style={[styles.serviceTagLabel, { color: '#10B981', marginLeft: 4 }]}>Grocery Delivery</Text>
+                                    <View style={[styles.serviceTag, { backgroundColor: isBatch ? colors.primaryLight : '#ECFDF5' }]}>
+                                        <MaterialCommunityIcons name="shopping" size={16} color={isBatch ? colors.primary : '#10B981'} />
+                                        <Text style={[styles.serviceTagLabel, { color: isBatch ? colors.primary : '#10B981', marginLeft: 4 }]}>
+                                            {isBatch ? `${gOrder.batch_stops!.length}-Stop Batch` : 'Grocery Delivery'}
+                                        </Text>
                                     </View>
-                                    <Text style={[styles.rideFare, { color: '#10B981' }]}>₹{gOrder.delivery_fee || 35}</Text>
+                                    <Text style={[styles.rideFare, { color: isBatch ? colors.primary : '#10B981' }]}>₹{gOrder.delivery_fee || 35}</Text>
                                 </View>
 
                                 <View style={styles.routeSection}>
-                                    <View style={styles.routeRow}>
-                                        <View style={[styles.routeDot, { backgroundColor: '#10B981' }]} />
-                                        <Text style={styles.routeAddress} numberOfLines={2}>
-                                            {gOrder.store?.name ? `${gOrder.store.name} (${gOrder.store.address})` : 'Supermarket Pickup'}
-                                        </Text>
-                                    </View>
-                                    <View style={styles.routeLine} />
+                                    {isBatch ? (
+                                        gOrder.batch_stops!.map((stop, sIdx) => (
+                                            <React.Fragment key={stop.order_id}>
+                                                <View style={styles.routeRow}>
+                                                    <View style={[styles.routeDot, { backgroundColor: colors.primary }]} />
+                                                    <Text style={styles.routeAddress} numberOfLines={2}>
+                                                        Stop {sIdx + 1}: {stop.store_name}{stop.store_address ? ` (${stop.store_address})` : ''}
+                                                    </Text>
+                                                </View>
+                                                <View style={styles.routeLine} />
+                                            </React.Fragment>
+                                        ))
+                                    ) : (
+                                        <>
+                                            <View style={styles.routeRow}>
+                                                <View style={[styles.routeDot, { backgroundColor: '#10B981' }]} />
+                                                <Text style={styles.routeAddress} numberOfLines={2}>
+                                                    {gOrder.store?.name ? `${gOrder.store.name} (${gOrder.store.address})` : 'Supermarket Pickup'}
+                                                </Text>
+                                            </View>
+                                            <View style={styles.routeLine} />
+                                        </>
+                                    )}
                                     <View style={styles.routeRow}>
                                         <View style={[styles.routeDot, { backgroundColor: '#10B981' }]} />
                                         <Text style={styles.routeAddress} numberOfLines={2}>{gOrder.delivery_address}</Text>
@@ -853,13 +921,15 @@ export default function BookingsScreen() {
                                     </View>
                                     <View style={styles.statDivider} />
                                     <View style={styles.stat}>
-                                        <Feather name="dollar-sign" size={14} color="#10B981" />
-                                        <Text style={[styles.statText, { color: '#10B981' }]}>Direct Payout</Text>
+                                        <Feather name="dollar-sign" size={14} color={isBatch ? colors.primary : '#10B981'} />
+                                        <Text style={[styles.statText, { color: isBatch ? colors.primary : '#10B981' }]}>
+                                            {isBatch ? 'Full Multi-Stop Payout' : 'Direct Payout'}
+                                        </Text>
                                     </View>
                                 </View>
 
                                 <TouchableOpacity
-                                    style={[styles.acceptBtn, { backgroundColor: '#10B981' }, accepting === gOrder.id && styles.acceptBtnLoading]}
+                                    style={[styles.acceptBtn, { backgroundColor: isBatch ? colors.primary : '#10B981' }, accepting === gOrder.id && styles.acceptBtnLoading]}
                                     onPress={() => handleAcceptGrocery(gOrder.id)}
                                     disabled={accepting !== null}
                                     activeOpacity={0.85}
@@ -869,12 +939,15 @@ export default function BookingsScreen() {
                                     ) : (
                                         <>
                                             <Feather name="check" size={18} color={colors.white} />
-                                            <Text style={styles.acceptBtnText}>ACCEPT GROCERY ORDER</Text>
+                                            <Text style={styles.acceptBtnText}>
+                                                {isBatch ? `ACCEPT ${gOrder.batch_stops!.length}-STOP BATCH` : 'ACCEPT GROCERY ORDER'}
+                                            </Text>
                                         </>
                                     )}
                                 </TouchableOpacity>
                             </View>
-                        ))}
+                            );
+                        })}
                     </>
                 )}
 

@@ -24,18 +24,31 @@ export interface Driver {
     passenger_rating: number;
     total_rides: number;
     total_spent: number;
+    pending_commission?: number;
+    total_commission_paid?: number;
+    last_commission_settled_at?: string | null;
     google_id?: string;
     created_at: string;
     updated_at: string;
 }
 
 export type ServiceType =
+    | 'bike'
     | 'taxi_bike'
+    | 'auto'
     | 'taxi_auto'
+    | 'taxi'
+    | 'car'
+    | 'cab'
     | 'taxi_car'
     | 'log_bike'
+    | 'log_cab'
+    | 'log_car'
+    | 'log_mini_auto'
     | 'log_mini_truck'
+    | 'mini_truck'
     | 'log_truck'
+    | 'truck'
     | 'parcel'
     | 'bike_taxi'
     | 'custom';
@@ -86,10 +99,28 @@ export interface Ride {
 export interface DriverEarning {
     id: string;
     driver_id: string;
-    ride_id: string;
+    ride_id?: string;
+    order_id?: string;
     amount: number;
+    gross_amount?: number;
+    commission_amount?: number;
+    driver_net_amount?: number;
     created_at: string;
     ride?: Ride;
+}
+
+export interface CommissionSettlement {
+    id: string;
+    driver_id: string;
+    amount_settled: number;
+    previous_balance: number;
+    remaining_balance: number;
+    payment_method: 'gpay' | 'cash' | 'upi' | 'other';
+    payment_reference?: string | null;
+    collected_by?: string | null;
+    notes?: string | null;
+    settled_at: string;
+    created_at: string;
 }
 
 export type VehicleCategory = 'taxi' | 'logistics' | 'bike';
@@ -177,6 +208,7 @@ export type DeliveryStatus =
     | 'pending'
     | 'confirmed'
     | 'preparing'
+    | 'ready'
     | 'out_for_delivery'
     | 'delivered'
     | 'cancelled';
@@ -206,8 +238,22 @@ export interface OrderItem {
     options?: Record<string, any>;
 }
 
+export interface BatchPickupStop {
+    order_id: string;
+    seq: number;
+    store_name: string;
+    store_address?: string;
+    store_type?: string;
+    status: string;
+    item_count: number;
+}
+
 export interface FoodOrder {
     id: string;
+    batch_id?: string | null;
+    pickup_sequence_order?: number;
+    is_batch_primary?: boolean;
+    batch_stops?: BatchPickupStop[];
     user_id: string;
     driver_id?: string | null;
     delivery_otp?: string | null;
@@ -240,6 +286,10 @@ export interface FoodOrder {
 
 export interface GroceryOrder {
     id: string;
+    batch_id?: string | null;
+    pickup_sequence_order?: number;
+    is_batch_primary?: boolean;
+    batch_stops?: BatchPickupStop[];
     user_id: string;
     driver_id?: string | null;
     delivery_otp?: string | null;

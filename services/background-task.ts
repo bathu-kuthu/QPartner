@@ -201,7 +201,7 @@ safeDefineTask(BACKGROUND_NOTIFICATION_TASK, async ({ data, error }: any) => {
                     subtitle: payload.subtitle,
                     data: payload.data,
                     categoryIdentifier: NOTIFICATION_CATEGORIES.NEW_BOOKING,
-                    color: '#1565C0',
+                    color: '#9E00B5',
                     sound: 'booking_alert.wav',
                     // @ts-ignore
                     channelId: 'bookings',
@@ -291,22 +291,33 @@ safeDefineTask(BACKGROUND_RIDE_TASK, async ({ data, error }: any) => {
                 .catch(() => {});
         }
 
-        // 3. Check if partner already has an active ride
-        const { data: activeRide } = await supabase
-            .from('rides')
-            .select('id, fare, pickup_address')
-            .eq('driver_id', driverId)
-            .in('status', ['accepted', 'picked_up', 'on_ride'])
-            .limit(1)
-            .maybeSingle();
+        // 3. Check if partner already has an active ride OR active food/grocery delivery
+        const [{ data: activeRide }, { data: activeOrder }] = await Promise.all([
+            supabase
+                .from('rides')
+                .select('id, fare, pickup_address')
+                .eq('driver_id', driverId)
+                .in('status', ['accepted', 'picked_up', 'on_ride'])
+                .limit(1)
+                .maybeSingle(),
+            isBike
+                ? supabase
+                      .from('orders')
+                      .select('id, delivery_fee, delivery_address')
+                      .eq('driver_id', driverId)
+                      .eq('status', 'out_for_delivery')
+                      .limit(1)
+                      .maybeSingle()
+                : Promise.resolve({ data: null }),
+        ]);
 
-        if (activeRide) {
+        if (activeRide || activeOrder) {
             if (NativeBridgeService.isAndroid) {
                 NativeBridgeService.updateFloatingWidgetData(
                     JSON.stringify({
                         status: 'order',
-                        pickup: activeRide.pickup_address,
-                        fare: `₹${activeRide.fare}`,
+                        pickup: activeRide?.pickup_address || activeOrder?.delivery_address || 'Active Delivery',
+                        fare: `₹${activeRide?.fare ?? activeOrder?.delivery_fee ?? 0}`,
                     })
                 );
             }
@@ -358,7 +369,7 @@ safeDefineTask(BACKGROUND_RIDE_TASK, async ({ data, error }: any) => {
                 .select(
                     'id, store_type, delivery_fee, total, subtotal, delivery_address, distance_km, store_lat, store_lng, created_at, store:stores(name, address, latitude, longitude)'
                 )
-                .eq('status', 'preparing')
+                .in('status', ['preparing', 'ready'])
                 .in('store_type', ['food', 'grocery'])
                 .order('created_at', { ascending: false })
                 .limit(10);
@@ -418,7 +429,7 @@ safeDefineTask(BACKGROUND_RIDE_TASK, async ({ data, error }: any) => {
                         subtitle: payload.subtitle,
                         data: payload.data,
                         categoryIdentifier: NOTIFICATION_CATEGORIES.NEW_BOOKING,
-                        color: '#1565C0',
+                        color: '#9E00B5',
                         sound: 'booking_alert.wav',
                         // @ts-ignore
                         channelId: 'bookings',

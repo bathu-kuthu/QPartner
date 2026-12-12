@@ -288,7 +288,7 @@ export class NotificationService {
             sound: 'booking_alert.wav',
             vibrationPattern: [0, 500, 200, 500, 200, 500],
             enableVibrate: true,
-            lightColor: '#1565C0',
+            lightColor: '#9E00B5',
             lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
             bypassDnd: true,
             enableLights: true,
@@ -316,7 +316,7 @@ export class NotificationService {
                     subtitle: subtitleText,
                     sticky: true,
                     autoDismiss: false,
-                    color: '#1565C0',
+                    color: '#9E00B5',
                     data: {
                         type: 'ONLINE_STATUS',
                         url: '/(tabs)/bookings',
@@ -380,7 +380,7 @@ export class NotificationService {
                             foregroundService: {
                                 notificationTitle: 'Quickora Partner',
                                 notificationBody: statusBody,
-                                notificationColor: '#1565C0',
+                                notificationColor: '#9E00B5',
                             },
                             pausesUpdatesAutomatically: false,
                         });
@@ -485,7 +485,7 @@ export class NotificationService {
                 data: payload.data,
                 categoryIdentifier: NOTIFICATION_CATEGORIES.NEW_BOOKING,
                 sound: 'booking_alert.wav',
-                color: '#1565C0',
+                color: '#9E00B5',
                 // @ts-ignore
                 channelId: 'bookings',
             },
@@ -505,7 +505,7 @@ export class NotificationService {
                 data: payload.data,
                 categoryIdentifier: NOTIFICATION_CATEGORIES.NEW_BOOKING,
                 sound: 'booking_alert.wav',
-                color: '#1565C0',
+                color: '#9E00B5',
                 // @ts-ignore
                 channelId: 'bookings',
             },

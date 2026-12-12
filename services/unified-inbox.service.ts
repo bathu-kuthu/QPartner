@@ -53,7 +53,9 @@ export class UnifiedInboxService {
         this.stop(); // Clean up existing channels
         this.isInitialized = true;
 
-        const isBike = driver.vehicle_type === 'bike' || driver.vehicle_category === 'bike';
+        const vType = (driver.vehicle_type ?? '').trim().toLowerCase();
+        const vCat = (driver.vehicle_category ?? '').trim().toLowerCase();
+        const isBike = vType.includes('bike') || vCat === 'bike';
         const serviceTypes = getServiceTypesForDriver(
             driver.vehicle_category ?? 'taxi',
             driver.vehicle_type ?? 'bike',
@@ -102,9 +104,13 @@ export class UnifiedInboxService {
      */
     static async pollNextWork(driver: Driver, serviceTypes: string[], isBike: boolean) {
         try {
-            // Guard: If driver already has active ride, don't show new incoming alerts
-            const activeRide = await DriverService.getActiveRide(driver.id);
-            if (activeRide) {
+            // Guard: If driver already has an active ride or delivery, don't show new incoming alerts
+            const [activeRide, activeFood, activeGrocery] = await Promise.all([
+                DriverService.getActiveRide(driver.id),
+                isBike ? FoodDriverService.getActiveFoodOrder(driver.id) : Promise.resolve(null),
+                isBike ? GroceryDriverService.getActiveGroceryOrder(driver.id) : Promise.resolve(null),
+            ]);
+            if (activeRide || activeFood || activeGrocery) {
                 this.emitAlert(null);
                 return;
             }

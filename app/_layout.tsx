@@ -22,7 +22,7 @@ import { router, Stack, useRootNavigationState } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, LogBox } from 'react-native';
+import { Alert, AppState, LogBox, Text, TextInput } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-url-polyfill/auto';
 
@@ -137,10 +137,12 @@ function RootContent() {
                     // Use default
                 }
                 if (cancelled) return;
-                const isBike = (driver.vehicle_type ?? '').trim().toLowerCase() === 'bike';
+                const vTypeNorm = (driver.vehicle_type ?? '').trim().toLowerCase();
+                const vCatNorm = (driver.vehicle_category ?? 'taxi').trim().toLowerCase();
+                const isBike = vTypeNorm.includes('bike') || vCatNorm === 'bike';
                 const serviceTypes = getServiceTypesForDriver(
-                    driver.vehicle_category ?? 'taxi',
-                    driver.vehicle_type ?? 'bike',
+                    vCatNorm || 'taxi',
+                    vTypeNorm || 'bike',
                     acceptBoth
                 );
                 await NotificationService.startOnlineForegroundService(
@@ -186,10 +188,12 @@ function RootContent() {
                     // Continue with default
                 }
 
-                const isBike = (driver.vehicle_type ?? '').trim().toLowerCase() === 'bike';
+                const vTypeNorm = (driver.vehicle_type ?? '').trim().toLowerCase();
+                const vCatNorm = (driver.vehicle_category ?? 'taxi').trim().toLowerCase();
+                const isBike = vTypeNorm.includes('bike') || vCatNorm === 'bike';
                 const serviceTypes = getServiceTypesForDriver(
-                    driver.vehicle_category ?? 'taxi',
-                    driver.vehicle_type ?? 'bike',
+                    vCatNorm || 'taxi',
+                    vTypeNorm || 'bike',
                     acceptBoth
                 );
 
@@ -199,12 +203,18 @@ function RootContent() {
                     if (!isMounted) return;
                     try {
                         let activeRide = null;
+                        let activeFood = null;
+                        let activeGrocery = null;
                         try {
-                            activeRide = await DriverService.getActiveRide(driver.id);
+                            [activeRide, activeFood, activeGrocery] = await Promise.all([
+                                DriverService.getActiveRide(driver.id),
+                                isBike ? FoodDriverService.getActiveFoodOrder(driver.id).catch(() => null) : Promise.resolve(null),
+                                isBike ? GroceryDriverService.getActiveGroceryOrder(driver.id).catch(() => null) : Promise.resolve(null),
+                            ]);
                         } catch (activeErr: any) {
                             if (activeErr?.message === 'NETWORK_ERROR') return;
                         }
-                        if (activeRide) {
+                        if (activeRide || activeFood || activeGrocery) {
                             if (isMounted) {
                                 setIncomingRide(null);
                                 setIncomingOrder(null);
@@ -427,7 +437,7 @@ function RootContent() {
                             return;
                         }
 
-                        if (order.status === 'preparing' && !order.driver_id) {
+                        if (['preparing', 'ready'].includes(order.status) && !order.driver_id) {
                             router.replace('/(tabs)/bookings');
                             setIncomingOrder({ domain, order });
                             return;
@@ -583,12 +593,12 @@ function RootContent() {
 
                         if (msgType === 'NEW_FOOD_ORDER' || data?.domain === 'food') {
                             const order = await FoodDriverService.getOrderById(targetId);
-                            if (order && order.status === 'preparing' && !order.driver_id && isMounted) {
+                            if (order && ['preparing', 'ready'].includes(order.status) && !order.driver_id && isMounted) {
                                 setIncomingOrder({ domain: 'food', order });
                             }
                         } else if (msgType === 'NEW_GROCERY_ORDER' || data?.domain === 'grocery') {
                             const order = await GroceryDriverService.getOrderById(targetId);
-                            if (order && order.status === 'preparing' && !order.driver_id && isMounted) {
+                            if (order && ['preparing', 'ready'].includes(order.status) && !order.driver_id && isMounted) {
                                 setIncomingOrder({ domain: 'grocery', order });
                             }
                         } else if (msgType === 'NEW_BOOKING') {
@@ -746,6 +756,12 @@ export default function RootLayout() {
     useEffect(() => {
         if (loaded || error) SplashScreen.hideAsync();
         if (loaded) {
+            const T: any = Text;
+            const TI: any = TextInput;
+            T.defaultProps = T.defaultProps || {};
+            T.defaultProps.style = [{ fontFamily: 'Satoshi-Regular' }, T.defaultProps.style];
+            TI.defaultProps = TI.defaultProps || {};
+            TI.defaultProps.style = [{ fontFamily: 'Satoshi-Regular' }, TI.defaultProps.style];
             NotificationService.init();
             const { OfflineQueueService } = require('@/services/offline-queue.service');
             OfflineQueueService.init();

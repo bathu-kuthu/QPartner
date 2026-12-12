@@ -1,5 +1,5 @@
 import { supabase } from '@/config/supabase';
-import { Ride, DriverEarning, Notification, Review, RideStop, SosAlert, DriverPlatformFee } from '@/types';
+import { Ride, DriverEarning, Notification, Review, RideStop, SosAlert, DriverPlatformFee, CommissionSettlement } from '@/types';
 
 // ─── Service type mapping ────────────────────────────────────────────────────
 export function getServiceTypesForDriver(
@@ -10,40 +10,35 @@ export function getServiceTypesForDriver(
     const cat = (category || 'taxi').trim().toLowerCase();
     const vType = (vehicleType || '').trim().toLowerCase();
 
-    if (vType === 'bike') {
+    if (vType.includes('bike') || cat === 'bike') {
         if (cat === 'logistics') {
-            // Customer App books Bike orders as 'taxi_bike' in unified ALL_VEHICLES,
-            // while logistics fee_config defines 'log_bike'. Include both so Bike Logistics
-            // partners never miss Bike orders placed from Customer App.
-            const base = ['log_bike', 'taxi_bike', 'bike_taxi', 'parcel'];
-            return acceptBoth ? base : ['log_bike', 'taxi_bike', 'parcel'];
+            const base = ['log_bike', 'taxi_bike', 'bike_taxi', 'bike', 'parcel'];
+            return acceptBoth ? base : ['log_bike', 'taxi_bike', 'bike', 'parcel'];
         }
-        // Default / 'taxi' bike partner
-        const base = ['taxi_bike', 'bike_taxi', 'log_bike'];
+        const base = ['taxi_bike', 'bike_taxi', 'bike', 'log_bike'];
         return acceptBoth ? [...base, 'parcel'] : base;
     }
 
     if (vType === 'auto' || vType === 'mini_auto') {
         if (cat === 'logistics') {
-            return ['log_mini_auto', 'log_mini_truck', 'taxi_auto'];
+            return ['log_mini_auto', 'log_mini_truck', 'taxi_auto', 'auto'];
         }
-        return acceptBoth ? ['taxi_auto', 'log_mini_auto'] : ['taxi_auto'];
+        return acceptBoth ? ['taxi_auto', 'auto', 'log_mini_auto'] : ['taxi_auto', 'auto'];
     }
 
-    if (vType === 'cab' || vType === 'car') {
+    if (vType === 'cab' || vType === 'car' || vType.includes('sedan') || vType.includes('suv')) {
         if (cat === 'logistics') {
-            return ['taxi_car', 'log_cab', 'log_car', 'cab', 'log_mini_auto'];
+            return ['taxi_car', 'log_cab', 'log_car', 'cab', 'car', 'taxi', 'log_mini_auto'];
         }
-        return acceptBoth ? ['taxi_car', 'log_cab', 'log_car', 'cab'] : ['taxi_car', 'cab'];
+        return acceptBoth ? ['taxi_car', 'log_cab', 'log_car', 'cab', 'car', 'taxi'] : ['taxi_car', 'cab', 'car', 'taxi'];
     }
 
     if (vType === 'mini_truck' || vType === 'tata_ace') {
-        // Customer App (Quickora & quickora-web) inserts 'log_mini_auto' for Tata Ace / Mini Truck
-        return ['log_mini_auto', 'log_mini_truck'];
+        return ['log_mini_auto', 'log_mini_truck', 'mini_truck'];
     }
 
     if (vType === 'truck' || vType === 'pickup') {
-        return ['log_truck'];
+        return ['log_truck', 'truck'];
     }
 
     return [];
@@ -176,19 +171,23 @@ export class DriverService {
             }
 
             if (ride?.driver_id) {
-                const driverAmount = Math.round(ride.fare * 0.8 * 100) / 100;
+                // Flat Rs 5 platform commission per completed ride
+                const driverNetAmount = Math.max(0, Math.round((Number(ride.fare || 0) - 5) * 100) / 100);
                 const { error: txError } = await supabase.rpc('complete_driver_ride', {
                     p_ride_id: rideId,
                     p_driver_id: ride.driver_id,
-                    p_earnings_amount: driverAmount,
+                    p_earnings_amount: Number(ride.fare || 0),
                 });
 
                 if (txError) {
-                    // Fallback directly to driver_earnings using verified schema (driver_id, ride_id, amount)
+                    // Fallback insert; DB trigger trg_charge_ride_commission handles idempotency
                     await supabase.from('driver_earnings').insert({
                         driver_id: ride.driver_id,
                         ride_id: rideId,
-                        amount: driverAmount,
+                        amount: driverNetAmount,
+                        gross_amount: Number(ride.fare || 0),
+                        commission_amount: 5,
+                        driver_net_amount: driverNetAmount,
                         created_at: new Date().toISOString(),
                     });
                 }
@@ -436,7 +435,7 @@ export class DriverService {
         });
     }
 
-    // ── Platform Fees ────────────────────────────────────────────────────────
+    // ── Platform Fees & Rs 5/ride Commission ─────────────────────────────────
     static async getMyPlatformFees(driverId: string): Promise<DriverPlatformFee[]> {
         try {
             const { data } = await supabase
@@ -446,5 +445,40 @@ export class DriverService {
                 .order('payment_date', { ascending: false });
             return (data ?? []) as DriverPlatformFee[];
         } catch { return []; }
+    }
+
+    static async getCommissionSummary(driverId: string): Promise<{
+        pendingCommission: number;
+        totalCommissionPaid: number;
+        lastSettledAt: string | null;
+    }> {
+        try {
+            const { data } = await supabase
+                .from('users')
+                .select('pending_commission, total_commission_paid, last_commission_settled_at')
+                .eq('id', driverId)
+                .maybeSingle();
+            return {
+                pendingCommission: Number(data?.pending_commission ?? 0),
+                totalCommissionPaid: Number(data?.total_commission_paid ?? 0),
+                lastSettledAt: data?.last_commission_settled_at ?? null,
+            };
+        } catch {
+            return { pendingCommission: 0, totalCommissionPaid: 0, lastSettledAt: null };
+        }
+    }
+
+    static async getCommissionSettlements(driverId: string): Promise<CommissionSettlement[]> {
+        try {
+            const { data } = await supabase
+                .from('driver_commission_settlements')
+                .select('*')
+                .eq('driver_id', driverId)
+                .order('settled_at', { ascending: false })
+                .limit(20);
+            return (data ?? []) as CommissionSettlement[];
+        } catch {
+            return [];
+        }
     }
 }

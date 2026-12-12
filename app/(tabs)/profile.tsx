@@ -10,6 +10,7 @@ import { format, startOfDay } from 'date-fns';
 import { colors, Fonts } from '@/constants/colors';
 import { useAuth } from '@/contexts/auth-context';
 import { DriverService } from '@/services/driver.service';
+import { CommissionSettlement } from '@/types';
 import { useTranslation } from 'react-i18next';
 
 export default function ProfileScreen() {
@@ -19,6 +20,9 @@ export default function ProfileScreen() {
     const [totalEarnings, setTotalEarnings] = useState(0);
     const [todayEarnings, setTodayEarnings] = useState(0);
     const [todayRides, setTodayRides] = useState(0);
+    const [pendingCommission, setPendingCommission] = useState(0);
+    const [totalCommissionPaid, setTotalCommissionPaid] = useState(0);
+    const [settlements, setSettlements] = useState<CommissionSettlement[]>([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [helpModal, setHelpModal] = useState(false);
@@ -73,17 +77,22 @@ export default function ProfileScreen() {
     const loadEarnings = useCallback(async () => {
         if (!driver?.id) return;
         try {
-            const [all, today] = await Promise.all([
+            const [all, today, commSummary, commHistory, rideHistory] = await Promise.all([
                 DriverService.getEarnings(driver.id),
                 DriverService.getTodayEarnings(driver.id),
+                DriverService.getCommissionSummary(driver.id),
+                DriverService.getCommissionSettlements(driver.id),
+                DriverService.getRideHistory(driver.id),
             ]);
-            const total = all.reduce((sum, e) => sum + (e.amount ?? 0), 0);
-            setTotalEarnings(total / 0.8);
-            setTodayEarnings(today / 0.8);
+            const totalNet = all.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+            setTotalEarnings(totalNet);
+            setTodayEarnings(today);
+            setPendingCommission(commSummary.pendingCommission);
+            setTotalCommissionPaid(commSummary.totalCommissionPaid);
+            setSettlements(commHistory);
 
-            const todayHistory = await DriverService.getRideHistory(driver.id);
             const todayStart = startOfDay(new Date());
-            const countToday = todayHistory.filter(
+            const countToday = rideHistory.filter(
                 r => r.status === 'completed' && new Date(r.created_at) >= todayStart
             ).length;
             setTodayRides(countToday);
@@ -91,7 +100,7 @@ export default function ProfileScreen() {
             setLoading(false);
             setRefreshing(false);
         }
-    }, [driver?.id]);
+    }, [driver?.id, driver?.pending_commission]);
 
     useEffect(() => { loadEarnings(); }, [loadEarnings]);
 
@@ -247,6 +256,48 @@ export default function ProfileScreen() {
                     </View>
                 </View>
 
+                {/* Platform Commission Card (Rs 5 per completed ride; resets to 0 on GPay/Cash settlement) */}
+                <View style={styles.commissionCard}>
+                    <View style={styles.commissionHeader}>
+                        <View style={styles.commissionTitleWrap}>
+                            <Feather name="credit-card" size={18} color={pendingCommission > 0 ? colors.orange : colors.success} />
+                            <Text style={styles.commissionTitle}>Platform Commission (₹5 / ride)</Text>
+                        </View>
+                        <View
+                            style={[
+                                styles.commissionBadge,
+                                { backgroundColor: pendingCommission > 0 ? '#FEF3C7' : '#DCFCE7' },
+                            ]}
+                        >
+                            <Text
+                                style={[
+                                    styles.commissionBadgeText,
+                                    { color: pendingCommission > 0 ? '#B45309' : '#15803D' },
+                                ]}
+                            >
+                                {pendingCommission > 0 ? 'DUE' : 'SETTLED'}
+                            </Text>
+                        </View>
+                    </View>
+
+                    <Text style={styles.commissionBalance}>₹{pendingCommission.toFixed(2)}</Text>
+                    <Text style={styles.commissionSub}>
+                        {pendingCommission > 0
+                            ? 'Pay via GPay or Cash to Quickora Admin. Balance resets to ₹0 once verified.'
+                            : 'All ride commissions settled! Balance is ₹0.'}
+                    </Text>
+
+                    <View style={styles.commissionFooterRow}>
+                        <Text style={styles.commissionMeta}>Total Settled: ₹{totalCommissionPaid.toFixed(0)}</Text>
+                        {settlements[0] && (
+                            <Text style={styles.commissionMeta}>
+                                Last: {settlements[0].payment_method.toUpperCase()} ₹{Number(settlements[0].amount_settled).toFixed(0)} •{' '}
+                                {format(new Date(settlements[0].settled_at), 'dd MMM')}
+                            </Text>
+                        )}
+                    </View>
+                </View>
+
                 {/* Menu items */}
                 <View style={styles.menuCard}>
                     {menuItems.map((item, idx) => (
@@ -398,6 +449,23 @@ const styles = StyleSheet.create({
     earningsTitle: { flex: 1, fontFamily: Fonts.bold, fontSize: 15, color: colors.success },
     earningsAmount: { fontFamily: Fonts.black, fontSize: 20, color: colors.success },
     earningsNote: { fontFamily: Fonts.regular, fontSize: 12, color: colors.success, marginTop: 4, opacity: 0.8 },
+
+    commissionCard: {
+        backgroundColor: colors.surface, marginHorizontal: 16, borderRadius: 18,
+        padding: 16, marginBottom: 12, borderWidth: 1, borderColor: colors.border,
+    },
+    commissionHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+    commissionTitleWrap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    commissionTitle: { fontFamily: Fonts.bold, fontSize: 14, color: colors.text },
+    commissionBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+    commissionBadgeText: { fontFamily: Fonts.bold, fontSize: 11 },
+    commissionBalance: { fontFamily: Fonts.black, fontSize: 28, color: colors.text, marginBottom: 4 },
+    commissionSub: { fontFamily: Fonts.regular, fontSize: 12, color: colors.textSecondary, lineHeight: 17 },
+    commissionFooterRow: {
+        flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+        marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border,
+    },
+    commissionMeta: { fontFamily: Fonts.medium, fontSize: 12, color: colors.textMuted },
 
     menuCard: {
         backgroundColor: colors.surface, marginHorizontal: 16, borderRadius: 18,

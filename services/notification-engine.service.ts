@@ -244,7 +244,7 @@ async function _scheduleIncomingNotification(
                 subtitle: payload.subtitle,
                 data: payload.data,
                 categoryIdentifier: NOTIFICATION_CATEGORIES.NEW_BOOKING,
-                color: '#1565C0',
+                color: '#9E00B5',
                 // @ts-ignore — channelId is Android-only
                 channelId: 'bookings',
                 sound: 'booking_alert.wav',

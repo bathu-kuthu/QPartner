@@ -8,7 +8,7 @@
     "splash": {
       "image": "./assets/images/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#1565C0"
+      "backgroundColor": "#9E00B5"
     },
     "scheme": "qpartner",
     "userInterfaceStyle": "light",
@@ -20,7 +20,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundColor": "#1565C0"
+        "backgroundColor": "#9E00B5"
       },
       "package": "com.quickora.qpartner",
       "googleServicesFile": "./google-services.json",
@@ -52,7 +52,7 @@
         "expo-notifications",
         {
           "icon": "./assets/images/icon.png",
-          "color": "#1565C0",
+          "color": "#9E00B5",
           "defaultChannel": "bookings",
           "sounds": [
             "./assets/sounds/booking_alert.wav"
