@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
     View, Text, TouchableOpacity, StyleSheet, Alert,
     Linking, ActivityIndicator, BackHandler, AppState, AppStateStatus,
-    TextInput, ScrollView
+    TextInput, ScrollView, Platform
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { supabase } from '@/config/supabase';
@@ -15,6 +15,8 @@ import { useAuth } from '@/contexts/auth-context';
 import { Ride } from '@/types';
 import { useTranslation } from 'react-i18next';
 import { NotificationService } from '@/services/notification.service';
+import { getNearestLocalityLabel, useLocalPois } from '@/services/poi.service';
+import { RouteOverviewMapModal } from '@/components/RouteOverviewMapModal';
 
 
 export default function ActiveRideScreen() {
@@ -29,6 +31,8 @@ export default function ActiveRideScreen() {
     const [netError, setNetError] = useState(false);
     const [unreadCount, setUnreadCount] = useState(0);
     const [showCompletionModal, setShowCompletionModal] = useState(false);
+    const [showRouteMap, setShowRouteMap] = useState(false);
+    const pois = useLocalPois();
 
     const channelRef = useRef<any>(null);
     const chatChannelRef = useRef<any>(null);
@@ -47,6 +51,7 @@ export default function ActiveRideScreen() {
 
     // ── Block hardware back — driver cannot leave mid-ride ─────────────────
     useEffect(() => {
+        if (Platform.OS === 'web') return;
         const handler = BackHandler.addEventListener('hardwareBackPress', () => {
             Alert.alert(
                 'Ride in Progress',
@@ -420,11 +425,17 @@ export default function ActiveRideScreen() {
                         style={styles.locationRow}
                         onPress={() => openMaps(ride.pickup_location.latitude, ride.pickup_location.longitude)}
                         activeOpacity={0.7}
+                        accessibilityRole="button"
+                        accessibilityLabel="Navigate to pickup in Google Maps"
                     >
                         <View style={[styles.locationDot, { backgroundColor: colors.success }]} />
                         <View style={styles.locationInfo}>
                             <Text style={styles.locationLabel}>{t('activeRide.pickup')}</Text>
                             <Text style={styles.locationAddress} numberOfLines={2}>{ride.pickup_address}</Text>
+                            {(() => {
+                                const loc = getNearestLocalityLabel(ride.pickup_location?.latitude, ride.pickup_location?.longitude, pois);
+                                return loc ? <Text style={styles.poiLocalityText}>📍 {loc}</Text> : null;
+                            })()}
                         </View>
                         <Feather name="navigation" size={18} color={colors.primary} />
                     </TouchableOpacity>
@@ -439,11 +450,17 @@ export default function ActiveRideScreen() {
                                 style={styles.locationRow}
                                 onPress={() => openMaps(ride.drop_location.latitude, ride.drop_location.longitude)}
                                 activeOpacity={0.7}
+                                accessibilityRole="button"
+                                accessibilityLabel="Navigate to dropoff in Google Maps"
                             >
                                 <View style={[styles.locationDot, { backgroundColor: colors.error }]} />
                                 <View style={styles.locationInfo}>
                                     <Text style={styles.locationLabel}>{t('activeRide.dropoff')}</Text>
                                     <Text style={styles.locationAddress} numberOfLines={2}>{ride.drop_address}</Text>
+                                    {(() => {
+                                        const loc = getNearestLocalityLabel(ride.drop_location?.latitude, ride.drop_location?.longitude, pois);
+                                        return loc ? <Text style={styles.poiLocalityText}>🏁 {loc}</Text> : null;
+                                    })()}
                                 </View>
                                 <Feather name="navigation" size={18} color={colors.primary} />
                             </TouchableOpacity>
@@ -454,6 +471,17 @@ export default function ActiveRideScreen() {
                             <Text style={styles.dropoffHiddenText}>Drop-off will be revealed after OTP verification</Text>
                         </View>
                     )}
+
+                    <TouchableOpacity
+                        style={styles.overviewMapBtn}
+                        onPress={() => setShowRouteMap(true)}
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Open route and village overview map"
+                    >
+                        <Feather name="map" size={15} color={colors.primary} />
+                        <Text style={styles.overviewMapBtnText}>View Route & Village Map</Text>
+                    </TouchableOpacity>
                 </View>
 
                 {/* Fare breakdown */}
@@ -662,6 +690,30 @@ export default function ActiveRideScreen() {
                     </View>
                 </View>
             )}
+            <RouteOverviewMapModal
+                visible={showRouteMap}
+                onClose={() => setShowRouteMap(false)}
+                title={`Ride #${ride.id.slice(-6).toUpperCase()} Map`}
+                pickup={
+                    ride.pickup_location?.latitude != null
+                        ? {
+                              lat: ride.pickup_location.latitude,
+                              lng: ride.pickup_location.longitude,
+                              label: ride.pickup_address,
+                          }
+                        : null
+                }
+                drop={
+                    ride.status === 'on_ride' && ride.drop_location?.latitude != null
+                        ? {
+                              lat: ride.drop_location.latitude,
+                              lng: ride.drop_location.longitude,
+                              label: ride.drop_address,
+                          }
+                        : null
+                }
+                driverCoords={{ lat: driver?.current_lat, lng: driver?.current_lng }}
+            />
         </View>
     );
 }
@@ -739,6 +791,13 @@ const styles = StyleSheet.create({
     locationInfo: { flex: 1 },
     locationLabel: { fontFamily: Fonts.medium, fontSize: 12, color: colors.textMuted, marginBottom: 2 },
     locationAddress: { fontFamily: Fonts.medium, fontSize: 14, color: colors.text, lineHeight: 20 },
+    poiLocalityText: { fontFamily: Fonts.medium, fontSize: 11, color: colors.primary, marginTop: 3 },
+    overviewMapBtn: {
+        marginTop: 12, minHeight: 44, borderRadius: 12,
+        backgroundColor: colors.primaryLight, borderWidth: 1, borderColor: colors.primary + '30',
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    },
+    overviewMapBtnText: { fontFamily: Fonts.bold, fontSize: 13, color: colors.primary },
     routeConnector: { paddingLeft: 5, paddingVertical: 4 },
     routeConnectorLine: { width: 1.5, height: 16, backgroundColor: colors.border },
     dropoffHidden: {

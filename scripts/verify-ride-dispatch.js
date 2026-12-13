@@ -1,8 +1,14 @@
 require('dotenv').config();
+const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
 
 const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+
+if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    console.error('❌ Missing EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY in environment.');
+    process.exit(1);
+}
 
 const customerClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const driverClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -50,9 +56,12 @@ async function runVerification() {
     // Step 2: Customer creates Cab booking
     console.log('\n[Stage 2] Simulating Customer Cab Booking creation:');
     const customerEmail = 'verify_customer_' + Date.now() + '@example.com';
+    const testCredential =
+        process.env.QPARTNER_TEST_PASSWORD ||
+        `${crypto.randomBytes(16).toString('hex')}!Aa1`;
     const { data: auth, error: authErr } = await customerClient.auth.signUp({
         email: customerEmail,
-        password: 'Password123!'
+        password: testCredential
     });
 
     if (authErr || !auth?.user) {

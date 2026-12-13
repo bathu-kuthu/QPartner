@@ -39,8 +39,9 @@ export function GlobalStatusBanner() {
         };
     }, []);
 
-    // ── Location monitoring ───────────────────────────────────────────────
+    // ── Location monitoring (native only) ─────────────────────────────────
     useEffect(() => {
+        if (Platform.OS === 'web') return;
         let interval: ReturnType<typeof setInterval> | null = null;
 
         const checkLocation = async () => {

@@ -259,6 +259,7 @@ async function _scheduleIncomingNotification(
 }
 
 async function _cancelNotification() {
+    if (Platform.OS === 'web') return;
     try {
         await Notifications.dismissNotificationAsync(INCOMING_ORDER_NOTIFICATION_ID);
     } catch {

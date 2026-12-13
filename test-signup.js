@@ -1,15 +1,25 @@
+require('dotenv').config();
+const crypto = require('crypto');
 const { createClient } = require('@supabase/supabase-js');
-const fs = require('fs');
 
-const supabase = createClient(
-  'https://zoatdppograoxpgifhbl.supabase.co',
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpvYXRkcHBvZ3Jhb3hwZ2lmaGJsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ5MDEwMzMsImV4cCI6MjA5MDQ3NzAzM30.2uanxlSn2zclvd5Be1yNzOymwKqvBXY0qkIigVMPCTQ'
-);
+const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+
+if (!supabaseUrl || !supabaseAnonKey) {
+  console.error('Missing EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY in environment.');
+  process.exit(1);
+}
+
+const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
 async function testUpload() {
+  const testCredential =
+    process.env.QPARTNER_TEST_PASSWORD ||
+    `${crypto.randomBytes(16).toString('hex')}!Aa1`;
+
   const { data: authData, error: authErr } = await supabase.auth.signUp({
     email: 'test_driver_' + Date.now() + '@qpartner.com',
-    password: 'SecurePassword123!'
+    password: testCredential
   });
   
   if (authErr) {

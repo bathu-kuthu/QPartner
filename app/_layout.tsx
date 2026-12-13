@@ -22,19 +22,21 @@ import { router, Stack, useRootNavigationState } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, LogBox, Text, TextInput } from 'react-native';
+import { Alert, AppState, LogBox, Platform, Text, TextInput } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-url-polyfill/auto';
 
 const IS_EXPO_GO = Constants.appOwnership === 'expo';
+const IS_WEB = Platform.OS === 'web';
 
-LogBox.ignoreLogs([
-    'expo-notifications: Android Push notifications',
-    '`expo-notifications` functionality is not fully supported',
-    'Unable to activate keep awake',
-]);
-
-SplashScreen.preventAutoHideAsync();
+if (!IS_WEB) {
+    LogBox.ignoreLogs([
+        'expo-notifications: Android Push notifications',
+        '`expo-notifications` functionality is not fully supported',
+        'Unable to activate keep awake',
+    ]);
+    SplashScreen.preventAutoHideAsync().catch(() => {});
+}
 
 function RootContent() {
     const { driver, loading } = useAuth();
@@ -70,22 +72,24 @@ function RootContent() {
         } else if (normalizedStatus === 'verified') {
             (async () => {
                 try {
-                    // Always register/refresh FCM push token for verified partners
-                    registerDriverPushToken(driver.id).catch(console.warn);
+                    if (!IS_WEB) {
+                        // Always register/refresh FCM push token for verified partners
+                        registerDriverPushToken(driver.id).catch(console.warn);
 
-                    const fg = await Location.getForegroundPermissionsAsync();
-                    const bg = await Location.getBackgroundPermissionsAsync();
-                    const notif = await import('expo-notifications').then((n) =>
-                        n.getPermissionsAsync()
-                    );
+                        const fg = await Location.getForegroundPermissionsAsync();
+                        const bg = await Location.getBackgroundPermissionsAsync();
+                        const notif = await import('expo-notifications').then((n) =>
+                            n.getPermissionsAsync()
+                        );
 
-                    if (
-                        fg.status !== 'granted' ||
-                        bg.status !== 'granted' ||
-                        notif.status !== 'granted'
-                    ) {
-                        setTimeout(() => router.replace('/(auth)/permissions'), 0);
-                        return;
+                        if (
+                            fg.status !== 'granted' ||
+                            bg.status !== 'granted' ||
+                            notif.status !== 'granted'
+                        ) {
+                            setTimeout(() => router.replace('/(auth)/permissions'), 0);
+                            return;
+                        }
                     }
 
                     // Check for in-progress active work across all 3 verticals
@@ -118,7 +122,7 @@ function RootContent() {
 
     // ─── 2. Keep Persistent Online Foreground Service Synchronized with DB ───
     useEffect(() => {
-        if (!driver?.id) return;
+        if (IS_WEB || !driver?.id) return;
         const normalizedStatus = (driver.rider_status ?? '').trim().toLowerCase();
         if (!driver.is_driver || normalizedStatus !== 'verified') {
             NotificationService.stopOnlineForegroundService().catch(() => {});
@@ -199,8 +203,11 @@ function RootContent() {
 
                 if (!isMounted) return;
 
+                let inFlightCheck: Promise<void> | null = null;
                 const checkPendingWork = async () => {
                     if (!isMounted) return;
+                    if (inFlightCheck) return inFlightCheck;
+                    inFlightCheck = (async () => {
                     try {
                         let activeRide = null;
                         let activeFood = null;
@@ -268,7 +275,11 @@ function RootContent() {
                         }
                     } catch (err) {
                         console.warn('[Layout] Error checking pending work:', err);
+                    } finally {
+                        inFlightCheck = null;
                     }
+                    })();
+                    return inFlightCheck;
                 };
 
                 // Initial check immediately when going online
@@ -539,7 +550,7 @@ function RootContent() {
     }, [driver?.id, processNotificationResponse]);
 
     useEffect(() => {
-        if (!driver?.id || !rootNavState?.key) return;
+        if (IS_WEB || !driver?.id || !rootNavState?.key) return;
 
         let isMounted = true;
         let subResponse: { remove: () => void } | null = null;
@@ -754,7 +765,9 @@ export default function RootLayout() {
     });
 
     useEffect(() => {
-        if (loaded || error) SplashScreen.hideAsync();
+        if (!IS_WEB && (loaded || error)) {
+            SplashScreen.hideAsync().catch(() => {});
+        }
         if (loaded) {
             const T: any = Text;
             const TI: any = TextInput;
@@ -762,7 +775,9 @@ export default function RootLayout() {
             T.defaultProps.style = [{ fontFamily: 'Satoshi-Regular' }, T.defaultProps.style];
             TI.defaultProps = TI.defaultProps || {};
             TI.defaultProps.style = [{ fontFamily: 'Satoshi-Regular' }, TI.defaultProps.style];
-            NotificationService.init();
+            if (!IS_WEB) {
+                NotificationService.init();
+            }
             const { OfflineQueueService } = require('@/services/offline-queue.service');
             OfflineQueueService.init();
         }

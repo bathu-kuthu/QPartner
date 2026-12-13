@@ -12,6 +12,7 @@ import {
     Alert,
     AppState,
     Linking,
+    Platform,
     ScrollView,
     StyleSheet,
     Text,
@@ -22,12 +23,19 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function PermissionsScreen() {
     const { driver } = useAuth();
-    const [fgLocationGranted, setFgLocationGranted] = useState(false);
-    const [bgLocationGranted, setBgLocationGranted] = useState(false);
-    const [notificationsGranted, setNotificationsGranted] = useState(false);
-    const [overlayGranted, setOverlayGranted] = useState(false);
+    const [fgLocationGranted, setFgLocationGranted] = useState(Platform.OS === 'web');
+    const [bgLocationGranted, setBgLocationGranted] = useState(Platform.OS === 'web');
+    const [notificationsGranted, setNotificationsGranted] = useState(Platform.OS === 'web');
+    const [overlayGranted, setOverlayGranted] = useState(Platform.OS !== 'android');
 
     const checkPermissions = useCallback(async () => {
+        if (Platform.OS === 'web') {
+            setFgLocationGranted(true);
+            setBgLocationGranted(true);
+            setNotificationsGranted(true);
+            setOverlayGranted(true);
+            return;
+        }
         try {
             const fgRes = await Location.getForegroundPermissionsAsync();
             setFgLocationGranted(fgRes.status === 'granted');

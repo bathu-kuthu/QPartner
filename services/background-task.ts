@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
@@ -8,14 +9,19 @@ import {
     ONLINE_STATUS_NOTIFICATION_ID,
 } from './notification.service';
 
+const IS_WEB = Platform.OS === 'web';
+
 let TaskManager: typeof import('expo-task-manager') | null = null;
-try {
-    TaskManager = require('expo-task-manager');
-} catch {
-    TaskManager = null;
+if (!IS_WEB) {
+    try {
+        TaskManager = require('expo-task-manager');
+    } catch {
+        TaskManager = null;
+    }
 }
 
 function safeDefineTask(taskName: string, taskExecutor: (body: any) => Promise<void>) {
+    if (IS_WEB) return;
     try {
         if (TaskManager && typeof TaskManager.defineTask === 'function') {
             TaskManager.defineTask(taskName, taskExecutor);
@@ -46,6 +52,7 @@ export async function setBackgroundTaskData(
     isBike: boolean = false,
     isOnline: boolean = true
 ) {
+    if (IS_WEB) return;
     try {
         await SecureStore.setItemAsync(DRIVER_ID_KEY, driverId);
         await SecureStore.setItemAsync(DRIVER_SERVICES_KEY, JSON.stringify(serviceTypes));
@@ -57,6 +64,7 @@ export async function setBackgroundTaskData(
 }
 
 export async function setBackgroundOnlineState(isOnline: boolean) {
+    if (IS_WEB) return;
     try {
         await SecureStore.setItemAsync(DRIVER_ONLINE_KEY, isOnline ? 'true' : 'false');
     } catch {
@@ -65,6 +73,7 @@ export async function setBackgroundOnlineState(isOnline: boolean) {
 }
 
 export async function clearBackgroundTaskData() {
+    if (IS_WEB) return;
     try {
         await SecureStore.deleteItemAsync(DRIVER_ID_KEY);
         await SecureStore.deleteItemAsync(DRIVER_SERVICES_KEY);
@@ -81,6 +90,12 @@ export async function clearBackgroundTaskData() {
  */
 export async function markOrderInformedInBackground(orderId: string): Promise<boolean> {
     if (!orderId) return false;
+    if (IS_WEB) {
+        const cleanId = String(orderId);
+        if (_lastInformedOrderId === cleanId) return false;
+        _lastInformedOrderId = cleanId;
+        return true;
+    }
     try {
         const cleanId = String(orderId);
         const informedStr = (await SecureStore.getItemAsync(INFORMED_RIDES_KEY)) || '[]';

@@ -92,6 +92,9 @@ export default function OnboardingScreen() {
                     <View style={styles.pendingIcon}>
                         <Feather name="clock" size={40} color={colors.warning} />
                     </View>
+                    <View style={[styles.statusBadgePill, { backgroundColor: colors.warningLight }]}>
+                        <Text style={[styles.statusBadgeText, { color: '#B45309' }]}>UNDER REVIEW</Text>
+                    </View>
                     <Text style={styles.pendingTitle}>{t('onboarding.underReview')}</Text>
                     <Text style={styles.pendingSubtitle}>
                         {t('onboarding.reviewSubtitle')}
@@ -109,6 +112,8 @@ export default function OnboardingScreen() {
                         onPress={handleCheckStatus}
                         disabled={checkingStatus}
                         activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Refresh verification status"
                     >
                         {checkingStatus ? (
                             <ActivityIndicator size="small" color={colors.primary} />
@@ -131,6 +136,9 @@ export default function OnboardingScreen() {
                     <View style={[styles.pendingIcon, { backgroundColor: colors.errorLight }]}>
                         <Feather name="x-circle" size={40} color={colors.error} />
                     </View>
+                    <View style={[styles.statusBadgePill, { backgroundColor: colors.errorLight }]}>
+                        <Text style={[styles.statusBadgeText, { color: colors.error }]}>ACTION REQUIRED</Text>
+                    </View>
                     <Text style={styles.pendingTitle}>{t('onboarding.rejected')}</Text>
                     <Text style={styles.pendingSubtitle}>
                         {t('onboarding.rejectedSubtitle')}
@@ -138,6 +146,8 @@ export default function OnboardingScreen() {
                     <TouchableOpacity
                         style={styles.resubmitBtn}
                         onPress={() => router.push('/documents')}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('onboarding.resubmit')}
                     >
                         <Text style={styles.resubmitText}>{t('onboarding.resubmit')}</Text>
                     </TouchableOpacity>
@@ -307,7 +317,7 @@ const styles = StyleSheet.create({
     },
     includedBadgeText: { fontFamily: Fonts.bold, fontSize: 11, color: colors.success },
     continueBtn: {
-        backgroundColor: colors.primary, borderRadius: 14, marginTop: 24,
+        backgroundColor: colors.primary, borderRadius: 14, marginTop: 24, minHeight: 52,
         paddingVertical: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
         shadowColor: colors.primary, shadowOffset: { width: 0, height: 4 },
         shadowOpacity: 0.3, shadowRadius: 8, elevation: 4,
@@ -315,11 +325,15 @@ const styles = StyleSheet.create({
     continueBtnDisabled: { opacity: 0.4 },
     continueBtnText: { fontFamily: Fonts.bold, fontSize: 16, color: colors.white },
     // Pending/rejected states
-    pendingContent: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
+    pendingContent: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, maxWidth: 480, alignSelf: 'center', width: '100%' },
     pendingIcon: {
         width: 90, height: 90, borderRadius: 45, backgroundColor: colors.warningLight,
-        alignItems: 'center', justifyContent: 'center', marginBottom: 24,
+        alignItems: 'center', justifyContent: 'center', marginBottom: 16,
     },
+    statusBadgePill: {
+        paddingHorizontal: 12, paddingVertical: 4, borderRadius: 999, marginBottom: 12,
+    },
+    statusBadgeText: { fontFamily: Fonts.bold, fontSize: 11, letterSpacing: 0.8 },
     pendingTitle: { fontFamily: Fonts.black, fontSize: 24, color: colors.text, marginBottom: 12, textAlign: 'center' },
     pendingSubtitle: { fontFamily: Fonts.regular, fontSize: 15, color: colors.textSecondary, textAlign: 'center', lineHeight: 22, marginBottom: 32 },
     pendingSteps: { width: '100%', gap: 16 },
@@ -330,11 +344,11 @@ const styles = StyleSheet.create({
     stepText: { fontFamily: Fonts.medium, fontSize: 14, color: colors.textMuted },
     stepTextActive: { color: colors.text },
     resubmitBtn: {
-        backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 32,
+        backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 32, minHeight: 48, justifyContent: 'center',
     },
     resubmitText: { fontFamily: Fonts.bold, fontSize: 15, color: colors.white },
     checkStatusBtn: {
-        flexDirection: 'row', alignItems: 'center', gap: 8,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 44,
         marginTop: 28, paddingVertical: 12, paddingHorizontal: 24,
         borderRadius: 12, backgroundColor: colors.primaryLight,
     },

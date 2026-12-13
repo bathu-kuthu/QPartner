@@ -208,6 +208,8 @@ export default function HistoryScreen() {
                         key={df}
                         style={[styles.filterChip, domainFilter === df && styles.filterChipActive]}
                         onPress={() => setDomainFilter(df)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Filter by ${df}`}
                     >
                         <Text style={[styles.filterChipText, domainFilter === df && styles.filterChipTextActive]}>
                             {df.toUpperCase()}
@@ -223,6 +225,8 @@ export default function HistoryScreen() {
                         key={sf}
                         style={[styles.statusSubBtn, statusFilter === sf && styles.statusSubBtnActive]}
                         onPress={() => setStatusFilter(sf)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Filter status ${sf}`}
                     >
                         <Text style={[styles.statusSubText, statusFilter === sf && styles.statusSubTextActive]}>
                             {sf === 'all' ? 'All Status' : sf === 'completed' ? 'Completed' : 'Cancelled'}
@@ -274,6 +278,18 @@ export default function HistoryScreen() {
                             <Feather name="inbox" size={48} color="#94A3B8" />
                             <Text style={styles.emptyTitle}>No Trips Found</Text>
                             <Text style={styles.emptySubtitle}>Completed rides and deliveries will appear here.</Text>
+                            <TouchableOpacity
+                                style={styles.emptyRefreshBtn}
+                                onPress={() => {
+                                    setRefreshing(true);
+                                    loadHistory();
+                                }}
+                                accessibilityRole="button"
+                                accessibilityLabel="Refresh trip history"
+                            >
+                                <Feather name="refresh-cw" size={14} color="#fff" />
+                                <Text style={styles.emptyRefreshText}>Refresh History</Text>
+                            </TouchableOpacity>
                         </View>
                     }
                 />
@@ -297,14 +313,14 @@ const styles = StyleSheet.create({
     },
     earningsChipText: { fontFamily: Fonts.bold, fontSize: 13, color: '#34D399' },
 
-    filterRow: { flexDirection: 'row', paddingHorizontal: 16, paddingTop: 12, gap: 8 },
-    filterChip: { paddingHorizontal: 14, paddingVertical: 8, minHeight: 36, justifyContent: 'center', borderRadius: 16, backgroundColor: '#1E293B' },
+    filterRow: { flexDirection: 'row', paddingHorizontal: 16, paddingTop: 12, gap: 8, flexWrap: 'wrap' },
+    filterChip: { paddingHorizontal: 16, paddingVertical: 10, minHeight: 44, justifyContent: 'center', borderRadius: 16, backgroundColor: '#1E293B' },
     filterChipActive: { backgroundColor: colors.primary },
-    filterChipText: { fontFamily: Fonts.bold, fontSize: 11, color: '#94A3B8' },
+    filterChipText: { fontFamily: Fonts.bold, fontSize: 12, color: '#94A3B8' },
     filterChipTextActive: { color: '#fff' },
 
     statusFilterRow: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 10, gap: 8, borderBottomWidth: 1, borderBottomColor: '#1E293B' },
-    statusSubBtn: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, backgroundColor: 'transparent' },
+    statusSubBtn: { paddingHorizontal: 14, paddingVertical: 8, minHeight: 44, justifyContent: 'center', borderRadius: 12, backgroundColor: 'transparent' },
     statusSubBtnActive: { backgroundColor: '#334155' },
     statusSubText: { fontFamily: Fonts.medium, fontSize: 12, color: '#64748B' },
     statusSubTextActive: { color: '#F8FAFC', fontFamily: Fonts.bold },
@@ -339,5 +355,10 @@ const styles = StyleSheet.create({
 
     emptyState: { alignItems: 'center', justifyContent: 'center', paddingVertical: 60 },
     emptyTitle: { fontFamily: Fonts.bold, fontSize: 16, color: '#F8FAFC', marginTop: 12 },
-    emptySubtitle: { fontFamily: Fonts.regular, fontSize: 13, color: '#64748B', marginTop: 4, textAlign: 'center' },
+    emptySubtitle: { fontFamily: Fonts.regular, fontSize: 13, color: '#64748B', marginTop: 4, textAlign: 'center', marginBottom: 18 },
+    emptyRefreshBtn: {
+        flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44,
+        backgroundColor: colors.primary, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 12,
+    },
+    emptyRefreshText: { fontFamily: Fonts.bold, fontSize: 13, color: '#fff' },
 });

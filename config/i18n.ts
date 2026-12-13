@@ -13,34 +13,43 @@ const resources = {
 
 const LANGUAGE_KEY = 'user-language';
 
-const initI18n = async () => {
-  // Skip AsyncStorage during SSR (expo-router static render in Node.js — window/window is undefined)
-  const isSSR = typeof window === 'undefined';
+// Synchronous baseline initialization ensures SSR and first client hydration pass match identically
+i18n
+  .use(initReactI18next)
+  .init({
+    resources,
+    lng: 'en',
+    fallbackLng: 'en',
+    interpolation: {
+      escapeValue: false,
+    },
+  });
 
-  let savedLanguage: string | null = null;
+const hydrateSavedLanguage = async () => {
+  if (typeof window === 'undefined') return;
 
-  if (!isSSR) {
-    savedLanguage = await AsyncStorage.getItem(LANGUAGE_KEY);
+  try {
+    let savedLanguage: string | null = await AsyncStorage.getItem(LANGUAGE_KEY);
+
+    if (!savedLanguage) {
+      const locales = Localization.getLocales();
+      const systemLanguage = locales[0]?.languageCode || 'en';
+      savedLanguage = systemLanguage === 'ta' ? 'ta' : 'en';
+    }
+
+    if (savedLanguage && savedLanguage !== i18n.language) {
+      await i18n.changeLanguage(savedLanguage);
+    }
+  } catch {
+    // Keep default fallback language safely
   }
-
-  if (!savedLanguage) {
-    const locales = Localization.getLocales();
-    const systemLanguage = locales[0]?.languageCode || 'en';
-    savedLanguage = systemLanguage === 'ta' ? 'ta' : 'en';
-  }
-
-  i18n
-    .use(initReactI18next)
-    .init({
-      resources,
-      lng: savedLanguage,
-      fallbackLng: 'en',
-      interpolation: {
-        escapeValue: false,
-      },
-    });
 };
 
-initI18n();
+// Defer persisted locale hydration until after initial render/hydration frame
+if (typeof window !== 'undefined') {
+  setTimeout(() => {
+    void hydrateSavedLanguage();
+  }, 0);
+}
 
 export default i18n;

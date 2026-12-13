@@ -8,6 +8,7 @@ import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { colors, Fonts } from '@/constants/colors';
 import { NativeBridgeService } from '@/services/native-bridge.service';
+import { getNearestLocalityLabel, useLocalPois } from '@/services/poi.service';
 
 const { width, height } = Dimensions.get('window');
 
@@ -51,6 +52,7 @@ export function GlobalRideAlertModal({
 }: GlobalRideAlertModalProps) {
     const [timeLeft, setTimeLeft] = useState(30);
     const [loading, setLoading] = useState(false);
+    const pois = useLocalPois();
     
     // Animations
     const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -64,24 +66,30 @@ export function GlobalRideAlertModal({
         setLoading(false);
         progressAnim.setValue(1);
 
-        // 1. Continuous Vibration and Ringing
-        const vibrationPattern = [1000, 1000, 1000, 1000];
-        Vibration.vibrate(vibrationPattern, true);
-        NativeBridgeService.startRinging();
+        // 1. Continuous Vibration and Ringing (native only)
+        if (Platform.OS !== 'web') {
+            const vibrationPattern = [1000, 1000, 1000, 1000];
+            Vibration.vibrate(vibrationPattern, true);
+            NativeBridgeService.startRinging();
+        }
 
-        // 2. Play Haptics periodically
-        const hapticInterval = setInterval(() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-        }, 1500);
+        // 2. Play Haptics periodically (native only)
+        const hapticInterval = Platform.OS !== 'web'
+            ? setInterval(() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+              }, 1500)
+            : null;
 
         // 3. Countdown timer
         const timer = setInterval(() => {
             setTimeLeft((prev) => {
                 if (prev <= 1) {
                     clearInterval(timer);
-                    clearInterval(hapticInterval);
-                    Vibration.cancel();
-                    NativeBridgeService.stopRinging();
+                    if (hapticInterval) clearInterval(hapticInterval);
+                    if (Platform.OS !== 'web') {
+                        Vibration.cancel();
+                        NativeBridgeService.stopRinging();
+                    }
                     onDecline();
                     return 0;
                 }
@@ -114,9 +122,11 @@ export function GlobalRideAlertModal({
 
         return () => {
             clearInterval(timer);
-            clearInterval(hapticInterval);
-            Vibration.cancel();
-            NativeBridgeService.stopRinging();
+            if (hapticInterval) clearInterval(hapticInterval);
+            if (Platform.OS !== 'web') {
+                Vibration.cancel();
+                NativeBridgeService.stopRinging();
+            }
         };
     }, [visible, ride]);
 
@@ -138,8 +148,10 @@ export function GlobalRideAlertModal({
 
     const handleAcceptPress = async () => {
         setLoading(true);
-        Vibration.cancel();
-        NativeBridgeService.stopRinging();
+        if (Platform.OS !== 'web') {
+            Vibration.cancel();
+            NativeBridgeService.stopRinging();
+        }
         try {
             await onAccept(ride.id);
         } catch (e) {
@@ -148,8 +160,10 @@ export function GlobalRideAlertModal({
     };
 
     const handleDeclinePress = () => {
-        Vibration.cancel();
-        NativeBridgeService.stopRinging();
+        if (Platform.OS !== 'web') {
+            Vibration.cancel();
+            NativeBridgeService.stopRinging();
+        }
         onDecline();
     };
 
@@ -204,6 +218,10 @@ export function GlobalRideAlertModal({
                                 <View style={styles.addressBox}>
                                     <Text style={styles.addressTitle}>PICKUP</Text>
                                     <Text style={styles.addressText} numberOfLines={2}>{ride.pickup_address}</Text>
+                                    {(() => {
+                                        const loc = getNearestLocalityLabel(ride.pickup_location?.latitude, ride.pickup_location?.longitude, pois);
+                                        return loc ? <Text style={styles.localitySub}>📍 {loc}</Text> : null;
+                                    })()}
                                 </View>
                             </View>
                             
@@ -214,6 +232,10 @@ export function GlobalRideAlertModal({
                                 <View style={styles.addressBox}>
                                     <Text style={styles.addressTitle}>DROP</Text>
                                     <Text style={styles.addressText} numberOfLines={2}>{ride.drop_address}</Text>
+                                    {(() => {
+                                        const loc = getNearestLocalityLabel(ride.drop_location?.latitude, ride.drop_location?.longitude, pois);
+                                        return loc ? <Text style={styles.localitySub}>🏁 {loc}</Text> : null;
+                                    })()}
                                 </View>
                             </View>
                         </View>
@@ -392,6 +414,12 @@ const styles = StyleSheet.create({
         fontSize: 15,
         color: colors.text,
         lineHeight: 20,
+    },
+    localitySub: {
+        fontFamily: Fonts.medium,
+        fontSize: 11,
+        color: colors.primary,
+        marginTop: 2,
     },
     routeLine: {
         width: 2,

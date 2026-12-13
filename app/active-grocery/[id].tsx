@@ -12,6 +12,8 @@ import { GroceryDriverService } from '@/services/grocery-driver.service';
 import { useAuth } from '@/contexts/auth-context';
 import { GroceryOrder } from '@/types';
 import { NotificationService } from '@/services/notification.service';
+import { getNearestLocalityLabel, useLocalPois } from '@/services/poi.service';
+import { RouteOverviewMapModal } from '@/components/RouteOverviewMapModal';
 
 export default function ActiveGroceryDeliveryScreen() {
     const insets = useSafeAreaInsets();
@@ -24,11 +26,14 @@ export default function ActiveGroceryDeliveryScreen() {
     const [netError, setNetError] = useState(false);
     const [showCompletionModal, setShowCompletionModal] = useState(false);
     const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
+    const [showRouteMap, setShowRouteMap] = useState(false);
+    const pois = useLocalPois();
 
     const channelRef = useRef<any>(null);
 
     // ── Block hardware back — driver cannot leave mid-delivery ───────────────
     useEffect(() => {
+        if (Platform.OS === 'web') return;
         const handler = BackHandler.addEventListener('hardwareBackPress', () => {
             Alert.alert(
                 'Delivery in Progress',
@@ -132,7 +137,7 @@ export default function ActiveGroceryDeliveryScreen() {
         if (!order || updating) return;
         setUpdating(true);
         try {
-            const updated = await GroceryDriverService.updateOrderStatus(order.id, 'out_for_delivery');
+            const updated = await GroceryDriverService.updateOrderStatus(order.id, 'out_for_delivery', driver?.id);
             setOrder(updated);
             NotificationService.notifyRideStatus('Grocery Bags Collected! 🛒', 'Heading to customer delivery location.', order.id);
         } catch (e: any) {
@@ -244,14 +249,30 @@ export default function ActiveGroceryDeliveryScreen() {
                     </View>
 
                     <Text style={styles.addressLine}>{order.store?.address || 'Store location confirmed'}</Text>
+                    {(() => {
+                        const loc = getNearestLocalityLabel(storeLat, storeLng, pois);
+                        return loc ? <Text style={styles.poiContext}>📍 {loc}</Text> : null;
+                    })()}
 
-                    <TouchableOpacity
-                        style={styles.navBtn}
-                        onPress={() => openMapsNavigation(storeLat, storeLng, order.store?.address)}
-                    >
-                        <Feather name="navigation" size={16} color="#fff" />
-                        <Text style={styles.navBtnText}>Navigate to Store</Text>
-                    </TouchableOpacity>
+                    <View style={styles.navRow}>
+                        <TouchableOpacity
+                            style={[styles.navBtn, { flex: 1 }]}
+                            onPress={() => openMapsNavigation(storeLat, storeLng, order.store?.address)}
+                            accessibilityRole="button"
+                            accessibilityLabel="Navigate to store in Maps"
+                        >
+                            <Feather name="navigation" size={16} color="#fff" />
+                            <Text style={styles.navBtnText}>Navigate to Store</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={styles.overviewIconBtn}
+                            onPress={() => setShowRouteMap(true)}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open village overview map"
+                        >
+                            <Feather name="map" size={18} color="#10B981" />
+                        </TouchableOpacity>
+                    </View>
 
                     {/* Package / Items Checklist */}
                     <View style={styles.checklistSection}>
@@ -318,6 +339,10 @@ export default function ActiveGroceryDeliveryScreen() {
                     </View>
 
                     <Text style={styles.addressLine}>{order.delivery_address}</Text>
+                    {(() => {
+                        const loc = getNearestLocalityLabel(order.delivery_lat, order.delivery_lng, pois);
+                        return loc ? <Text style={styles.poiContext}>🏁 {loc}</Text> : null;
+                    })()}
 
                     {order.notes && (
                         <View style={styles.notesBox}>
@@ -386,6 +411,22 @@ export default function ActiveGroceryDeliveryScreen() {
                     </View>
                 </View>
             </Modal>
+            <RouteOverviewMapModal
+                visible={showRouteMap}
+                onClose={() => setShowRouteMap(false)}
+                title={`Grocery Order #${order.id.slice(0, 6).toUpperCase()}`}
+                pickup={
+                    storeLat != null && storeLng != null
+                        ? { lat: Number(storeLat), lng: Number(storeLng), label: order.store?.name || 'Supermarket' }
+                        : null
+                }
+                drop={
+                    order.delivery_lat != null && order.delivery_lng != null
+                        ? { lat: Number(order.delivery_lat), lng: Number(order.delivery_lng), label: order.delivery_address }
+                        : null
+                }
+                driverCoords={{ lat: driver?.current_lat, lng: driver?.current_lng }}
+            />
         </View>
     );
 }
@@ -416,10 +457,17 @@ const styles = StyleSheet.create({
     cardIconBox: { width: 40, height: 40, borderRadius: 20, justifyContent: 'center', alignItems: 'center', marginRight: 12 },
     cardTag: { color: '#94A3B8', fontFamily: Fonts.bold, fontSize: 10, letterSpacing: 0.5 },
     cardTitle: { color: '#F8FAFC', fontFamily: Fonts.bold, fontSize: 16, marginTop: 2 },
-    callCircleBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#334155', justifyContent: 'center', alignItems: 'center' },
-    addressLine: { color: '#CBD5E1', fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, marginBottom: 12 },
+    callCircleBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#334155', justifyContent: 'center', alignItems: 'center' },
+    addressLine: { color: '#CBD5E1', fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, marginBottom: 6 },
+    poiContext: { color: '#6EE7B7', fontFamily: Fonts.medium, fontSize: 11, marginBottom: 10 },
 
-    navBtn: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', backgroundColor: '#3B82F6', height: 44, borderRadius: 12, marginBottom: 12 },
+    navRow: { flexDirection: 'row', gap: 10, alignItems: 'center', marginBottom: 12 },
+    navBtn: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', backgroundColor: '#3B82F6', height: 44, borderRadius: 12 },
+    overviewIconBtn: {
+        width: 44, height: 44, borderRadius: 12,
+        backgroundColor: '#0F172A', borderWidth: 1, borderColor: '#334155',
+        alignItems: 'center', justifyContent: 'center',
+    },
     navBtnText: { color: '#fff', fontFamily: Fonts.bold, fontSize: 13, marginLeft: 8 },
 
     checklistSection: { backgroundColor: '#0F172A', borderRadius: 12, padding: 12, marginVertical: 8 },

@@ -10,6 +10,7 @@ import { colors, Fonts } from '@/constants/colors';
 import { NativeBridgeService } from '@/services/native-bridge.service';
 import { FoodOrder, GroceryOrder } from '@/types';
 import { haversineKm } from '@/services/driver.service';
+import { getNearestLocalityLabel, useLocalPois } from '@/services/poi.service';
 
 const { width } = Dimensions.get('window');
 
@@ -34,6 +35,7 @@ export function GlobalOrderAlertModal({
 }: GlobalOrderAlertModalProps) {
     const [timeLeft, setTimeLeft] = useState(30);
     const [loading, setLoading] = useState(false);
+    const pois = useLocalPois();
 
     const pulseAnim = useRef(new Animated.Value(1)).current;
     const progressAnim = useRef(new Animated.Value(1)).current;
@@ -45,22 +47,28 @@ export function GlobalOrderAlertModal({
         setLoading(false);
         progressAnim.setValue(1);
 
-        // Continuous Vibration & Ringing
-        const vibrationPattern = [1000, 1000, 1000, 1000];
-        Vibration.vibrate(vibrationPattern, true);
-        NativeBridgeService.startRinging();
+        // Continuous Vibration & Ringing (native only)
+        if (Platform.OS !== 'web') {
+            const vibrationPattern = [1000, 1000, 1000, 1000];
+            Vibration.vibrate(vibrationPattern, true);
+            NativeBridgeService.startRinging();
+        }
 
-        const hapticInterval = setInterval(() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-        }, 1500);
+        const hapticInterval = Platform.OS !== 'web'
+            ? setInterval(() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+              }, 1500)
+            : null;
 
         const timer = setInterval(() => {
             setTimeLeft((prev) => {
                 if (prev <= 1) {
                     clearInterval(timer);
-                    clearInterval(hapticInterval);
-                    Vibration.cancel();
-                    NativeBridgeService.stopRinging();
+                    if (hapticInterval) clearInterval(hapticInterval);
+                    if (Platform.OS !== 'web') {
+                        Vibration.cancel();
+                        NativeBridgeService.stopRinging();
+                    }
                     onDecline();
                     return 0;
                 }
@@ -92,9 +100,11 @@ export function GlobalOrderAlertModal({
 
         return () => {
             clearInterval(timer);
-            clearInterval(hapticInterval);
-            Vibration.cancel();
-            NativeBridgeService.stopRinging();
+            if (hapticInterval) clearInterval(hapticInterval);
+            if (Platform.OS !== 'web') {
+                Vibration.cancel();
+                NativeBridgeService.stopRinging();
+            }
             pulseLoop.stop();
         };
     }, [visible, order]);
@@ -104,8 +114,10 @@ export function GlobalOrderAlertModal({
     const handleAccept = async () => {
         if (loading) return;
         setLoading(true);
-        Vibration.cancel();
-        NativeBridgeService.stopRinging();
+        if (Platform.OS !== 'web') {
+            Vibration.cancel();
+            NativeBridgeService.stopRinging();
+        }
         try {
             await onAccept(order.id, domain);
         } finally {
@@ -114,8 +126,10 @@ export function GlobalOrderAlertModal({
     };
 
     const handleDecline = () => {
-        Vibration.cancel();
-        NativeBridgeService.stopRinging();
+        if (Platform.OS !== 'web') {
+            Vibration.cancel();
+            NativeBridgeService.stopRinging();
+        }
         onDecline();
     };
 
@@ -195,6 +209,10 @@ export function GlobalOrderAlertModal({
                         <Text style={styles.addressText} numberOfLines={2}>
                             {order.store?.address || 'Store location confirmed'}
                         </Text>
+                        {(() => {
+                            const loc = getNearestLocalityLabel(storeLat, storeLng, pois);
+                            return loc ? <Text style={styles.localitySub}>📍 {loc}</Text> : null;
+                        })()}
                     </View>
 
                     {/* Customer Dropoff Card */}
@@ -218,6 +236,10 @@ export function GlobalOrderAlertModal({
                         <Text style={styles.addressText} numberOfLines={2}>
                             {order.delivery_address}
                         </Text>
+                        {(() => {
+                            const loc = getNearestLocalityLabel(order.delivery_lat, order.delivery_lng, pois);
+                            return loc ? <Text style={styles.localitySub}>🏁 {loc}</Text> : null;
+                        })()}
                     </View>
 
                     {/* Order Items Summary */}
@@ -306,6 +328,7 @@ const styles = StyleSheet.create({
     storeName: { color: '#F8FAFC', fontFamily: Fonts.bold, fontSize: 16, marginTop: 2 },
     customerAreaText: { color: '#F8FAFC', fontFamily: Fonts.bold, fontSize: 15, marginTop: 2 },
     addressText: { color: '#CBD5E1', fontFamily: Fonts.regular, fontSize: 13, lineHeight: 18, paddingLeft: 48 },
+    localitySub: { color: '#A78BFA', fontFamily: Fonts.medium, fontSize: 11, paddingLeft: 48, marginTop: 4 },
     distChip: { backgroundColor: '#334155', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
     distText: { color: '#E2E8F0', fontFamily: Fonts.medium, fontSize: 11 },
     paymentMethodChip: { backgroundColor: '#334155', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },

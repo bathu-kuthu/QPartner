@@ -110,6 +110,15 @@ export default function ProfileScreen() {
     };
 
     const handleLogout = () => {
+        if (Platform.OS === 'web') {
+            const confirmed = typeof window !== 'undefined' && typeof window.confirm === 'function'
+                ? window.confirm(t('profile.logoutConfirm'))
+                : true;
+            if (confirmed) {
+                logout().then(() => router.replace('/(auth)/login'));
+            }
+            return;
+        }
         Alert.alert(t('profile.logout'), t('profile.logoutConfirm'), [
             { text: t('common.cancel'), style: 'cancel' },
             {
@@ -302,7 +311,13 @@ export default function ProfileScreen() {
                 <View style={styles.menuCard}>
                     {menuItems.map((item, idx) => (
                         <React.Fragment key={item.label}>
-                            <TouchableOpacity style={styles.menuItem} onPress={item.onPress} activeOpacity={0.7}>
+                            <TouchableOpacity
+                                style={styles.menuItem}
+                                onPress={item.onPress}
+                                activeOpacity={0.7}
+                                accessibilityRole="button"
+                                accessibilityLabel={item.label}
+                            >
                                 <View style={[styles.menuIconBox, { backgroundColor: item.color + '20' }]}>
                                     <Feather name={item.icon} size={18} color={item.color} />
                                 </View>
@@ -344,7 +359,13 @@ export default function ProfileScreen() {
                     </View>
                 </View>
 
-                <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.85}>
+                <TouchableOpacity
+                    style={styles.logoutBtn}
+                    onPress={handleLogout}
+                    activeOpacity={0.85}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('profile.logout')}
+                >
                     <Feather name="log-out" size={18} color={colors.error} />
                     <Text style={styles.logoutText}>{t('profile.logout')}</Text>
                 </TouchableOpacity>
@@ -384,7 +405,12 @@ export default function ProfileScreen() {
                 <View style={[styles.reasonContent, { paddingTop: insets.top + 20 }]}>
                     <View style={styles.reasonHeader}>
                         <Text style={styles.reasonTitle}>{t('support.select_reason') || 'Select a Reason'}</Text>
-                        <TouchableOpacity onPress={() => setReasonModal(false)} style={styles.reasonClose}>
+                        <TouchableOpacity
+                            onPress={() => setReasonModal(false)}
+                            style={styles.reasonClose}
+                            accessibilityRole="button"
+                            accessibilityLabel="Close reason selector"
+                        >
                             <Feather name="x" size={20} color={colors.text} />
                         </TouchableOpacity>
                     </View>
@@ -472,8 +498,8 @@ const styles = StyleSheet.create({
         paddingHorizontal: 4, marginBottom: 12,
         borderWidth: 1, borderColor: colors.border,
     },
-    menuItem: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16 },
-    menuIconBox: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+    menuItem: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, minHeight: 60 },
+    menuIconBox: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
     menuText: { flex: 1 },
     menuLabel: { fontFamily: Fonts.medium, fontSize: 15, color: colors.text },
     menuSubtitle: { fontFamily: Fonts.regular, fontSize: 12, color: colors.textMuted, marginTop: 1 },
@@ -493,7 +519,7 @@ const styles = StyleSheet.create({
     vehicleVal: { fontFamily: Fonts.medium, fontSize: 14, color: colors.text },
 
     logoutBtn: {
-        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, minHeight: 50,
         marginHorizontal: 16, borderRadius: 14, paddingVertical: 14,
         borderWidth: 1.5, borderColor: colors.error, marginBottom: 12,
     },
@@ -507,14 +533,14 @@ const styles = StyleSheet.create({
     supportOption: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.background, padding: 16, borderRadius: 16, marginBottom: 12, borderWidth: 1, borderColor: colors.border },
     supportIconBox: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginRight: 14 },
     supportOptionText: { flex: 1, fontFamily: Fonts.medium, fontSize: 15, color: colors.text },
-    closeBtn: { marginTop: 10, paddingVertical: 14, alignItems: 'center', backgroundColor: colors.background, borderRadius: 14 },
+    closeBtn: { marginTop: 10, minHeight: 46, paddingVertical: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background, borderRadius: 14 },
     closeBtnText: { fontFamily: Fonts.bold, fontSize: 15, color: colors.textSecondary },
 
     // Reason Modal
     reasonContent: { flex: 1, backgroundColor: colors.background },
     reasonHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: colors.border },
     reasonTitle: { fontFamily: Fonts.bold, fontSize: 18, color: colors.text },
-    reasonClose: { padding: 8, backgroundColor: colors.surface, borderRadius: 20 },
+    reasonClose: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, borderRadius: 22 },
     reasonItem: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 20, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface },
     reasonText: { fontFamily: Fonts.medium, fontSize: 15, color: colors.text },
 });

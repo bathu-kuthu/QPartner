@@ -1,7 +1,8 @@
 import { supabase } from '@/config/supabase';
+import { DRIVER_PROFILE_COLUMNS } from '@/services/auth.service';
 import { Driver } from '@/types';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { createContext, ReactNode, useContext, useEffect, useState } from 'react';
+import React, { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 interface AuthContextType {
     driver: Driver | null;
@@ -20,6 +21,7 @@ const AuthContext = createContext<AuthContextType>({
 });
 
 const DRIVER_STORAGE_KEY = '@quickora_driver';
+const DB_SYNC_TIMEOUT_MS = 6000;
 
 function sanitizeDriver(d: Driver | null): Driver | null {
     if (!d) return null;
@@ -31,9 +33,76 @@ function sanitizeDriver(d: Driver | null): Driver | null {
     };
 }
 
+function withBoundedTimeout<T>(promise: PromiseLike<T>, ms = DB_SYNC_TIMEOUT_MS): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('REQUEST_TIMEOUT')), ms);
+        Promise.resolve(promise).then(
+            (val) => {
+                clearTimeout(timer);
+                resolve(val);
+            },
+            (err) => {
+                clearTimeout(timer);
+                reject(err);
+            }
+        );
+    });
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
     const [driver, setDriverState] = useState<Driver | null>(null);
     const [loading, setLoading] = useState(true);
+    const inFlightSyncRef = useRef<Promise<Driver | null> | null>(null);
+
+    const setDriverData = useCallback(async (driverData: Driver | null) => {
+        try {
+            if (driverData) {
+                const clean = sanitizeDriver(driverData)!;
+                setDriverState(clean);
+                await AsyncStorage.setItem(DRIVER_STORAGE_KEY, JSON.stringify(clean));
+            } else {
+                setDriverState(null);
+                await AsyncStorage.removeItem(DRIVER_STORAGE_KEY);
+            }
+        } catch (e) {
+            console.error('Failed to update driver data:', e);
+        }
+    }, []);
+
+    const syncDriverFromDb = useCallback(async (driverId: string): Promise<Driver | null> => {
+        if (!driverId) return null;
+        if (inFlightSyncRef.current) {
+            return inFlightSyncRef.current;
+        }
+
+        const task = (async (): Promise<Driver | null> => {
+            try {
+                const res = await withBoundedTimeout(
+                    supabase
+                        .from('users')
+                        .select(DRIVER_PROFILE_COLUMNS)
+                        .eq('id', driverId)
+                        .single(),
+                    DB_SYNC_TIMEOUT_MS
+                );
+                if (res.data) {
+                    const clean = sanitizeDriver(res.data as Driver)!;
+                    await AsyncStorage.setItem(DRIVER_STORAGE_KEY, JSON.stringify(clean));
+                    setDriverState(clean);
+                    return clean;
+                }
+                return null;
+            } catch (e) {
+                console.warn('Driver DB sync failed/timed out (using cached session):', (e as any)?.message ?? e);
+                return null;
+            } finally {
+                inFlightSyncRef.current = null;
+            }
+        })();
+
+        inFlightSyncRef.current = task;
+        return task;
+    }, []);
 
     useEffect(() => {
         initialize();
@@ -57,15 +126,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 },
                 async (payload) => {
                     try {
-                        const { data, error } = await supabase
-                            .from('users')
-                            .select('*')
-                            .eq('id', driver.id)
-                            .single();
-
-                        if (data && !error) {
-                            await setDriverData(data as Driver);
-                        } else if (payload.new) {
+                        const fresh = await syncDriverFromDb(driver.id);
+                        if (!fresh && payload.new) {
                             await setDriverData({ ...driver, ...payload.new } as Driver);
                         }
                     } catch (e) {
@@ -81,65 +143,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return () => {
             channel.unsubscribe();
         };
-    }, [driver?.id]);
+    }, [driver?.id, setDriverData, syncDriverFromDb]);
 
     const initialize = async () => {
         try {
             const stored = await AsyncStorage.getItem(DRIVER_STORAGE_KEY);
             if (stored) {
                 const parsed = sanitizeDriver(JSON.parse(stored) as Driver)!;
+                // 0ms instant cached session hydration
                 setDriverState(parsed);
+                setLoading(false);
 
-                // Always fetch fresh data from DB on app start
-                // so rider_status is never stale from AsyncStorage
-                const { data } = await supabase
-                    .from('users')
-                    .select('*')
-                    .eq('id', parsed.id)
-                    .single();
-                if (data) {
-                    const clean = sanitizeDriver(data as Driver)!;
-                    await AsyncStorage.setItem(DRIVER_STORAGE_KEY, JSON.stringify(clean));
-                    setDriverState(clean);
+                // Background DB refresh with bounded timeout (never blocks initial render)
+                if (parsed?.id) {
+                    syncDriverFromDb(parsed.id).catch(() => {});
                 }
+                return;
             }
         } catch (e) {
             console.error('Failed to load driver:', e);
-        } finally {
-            setLoading(false);
         }
+        setLoading(false);
     };
 
-    const setDriverData = async (driverData: Driver | null) => {
-        try {
-            if (driverData) {
-                const clean = sanitizeDriver(driverData)!;
-                await AsyncStorage.setItem(DRIVER_STORAGE_KEY, JSON.stringify(clean));
-                setDriverState(clean);
-            } else {
-                await AsyncStorage.removeItem(DRIVER_STORAGE_KEY);
-                setDriverState(null);
-            }
-        } catch (e) {
-            console.error('Failed to update driver data:', e);
-        }
-    };
-
-    const refreshDriver = async () => {
+    const refreshDriver = useCallback(async () => {
         if (!driver?.id) return;
-        try {
-            const { data } = await supabase
-                .from('users')
-                .select('*')
-                .eq('id', driver.id)
-                .single();
-            if (data) {
-                await setDriverData(data as Driver);
-            }
-        } catch (e) {
-            console.error('Failed to refresh driver:', e);
-        }
-    };
+        await syncDriverFromDb(driver.id);
+    }, [driver?.id, syncDriverFromDb]);
 
     const logout = async () => {
         try {

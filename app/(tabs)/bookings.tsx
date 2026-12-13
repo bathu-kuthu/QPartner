@@ -9,6 +9,8 @@ import { NativeBridgeService } from '@/services/native-bridge.service';
 import { NotificationEngine } from '@/services/notification-engine.service';
 import { NotificationService } from '@/services/notification.service';
 import { registerDriverPushToken } from '@/services/push-token.service';
+import { getNearestLocalityLabel, PUNJAI_PULIYAMPATTI_CENTER, useLocalPois } from '@/services/poi.service';
+import { RouteOverviewMapModal, RouteOverviewPoint } from '@/components/RouteOverviewMapModal';
 import { FoodOrder, GroceryOrder, Ride } from '@/types';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -22,6 +24,7 @@ import {
     AppState, AppStateStatus,
     DeviceEventEmitter,
     Linking,
+    Platform,
     RefreshControl,
     ScrollView,
     StyleSheet,
@@ -72,11 +75,20 @@ export default function BookingsScreen() {
     const [driverLat, setDriverLat] = useState<number | undefined>(driver?.current_lat ?? undefined);
     const [driverLng, setDriverLng] = useState<number | undefined>(driver?.current_lng ?? undefined);
     const [networkError, setNetworkError] = useState(false);
+    const pois = useLocalPois();
+    const [mapModalState, setMapModalState] = useState<{
+        visible: boolean;
+        title: string;
+        pickup?: RouteOverviewPoint | null;
+        drop?: RouteOverviewPoint | null;
+        initialZoomOut?: boolean;
+    }>({ visible: false, title: 'Punjai Puliyampatti Zone Map' });
 
     const channelRef = useRef<any>(null);
     const foodChannelRef = useRef<any>(null);
     const groceryChannelRef = useRef<any>(null);
     const locationSubRef = useRef<any>(null);
+    const inFlightLoadRef = useRef<Promise<void> | null>(null);
     const coordsRef = useRef<{ lat?: number; lng?: number }>({
         lat: driver?.current_lat ?? undefined,
         lng: driver?.current_lng ?? undefined,
@@ -134,6 +146,14 @@ export default function BookingsScreen() {
 
     // ── Location services ─────────────────────────────────────────────────
     useEffect(() => {
+        if (Platform.OS === 'web') {
+            if (coordsRef.current.lat == null || coordsRef.current.lng == null) {
+                setDriverLat(PUNJAI_PULIYAMPATTI_CENTER.lat);
+                setDriverLng(PUNJAI_PULIYAMPATTI_CENTER.lng);
+                coordsRef.current = { ...PUNJAI_PULIYAMPATTI_CENTER };
+            }
+            return;
+        }
         (async () => {
             try {
                 const { status } = await Location.requestForegroundPermissionsAsync();
@@ -189,34 +209,44 @@ export default function BookingsScreen() {
         return () => { locationSubRef.current?.remove?.(); };
     }, []);
 
-    // ── Load rides + food/grocery + subscribe ─────────────────────────────
+    // ── Load rides + food/grocery + subscribe (coalesced) ─────────────────
     const loadData = useCallback(async () => {
         if (!driver?.id) {
             setLoading(false);
             setRefreshing(false);
             return;
         }
-        setNetworkError(false);
-        try {
-            const currentCoords = coordsRef.current;
-            const [active, available, food, grocery] = await Promise.all([
-                DriverService.getActiveRide(driver.id),
-                DriverService.getAvailableRides(serviceTypes, currentCoords.lat, currentCoords.lng),
-                isBikeDriver ? FoodDriverService.getAvailableOrders(currentCoords.lat, currentCoords.lng) : Promise.resolve([]),
-                isBikeDriver ? GroceryDriverService.getAvailableOrders(currentCoords.lat, currentCoords.lng) : Promise.resolve([]),
-            ]);
-            setActiveRide(active);
-            if (!active) {
-                setAvailableRides(available);
-                setAvailableFoodOrders(food);
-                setAvailableGroceryOrders(grocery);
-            }
-        } catch (e: any) {
-            if (e.message === 'NETWORK_ERROR') setNetworkError(true);
-        } finally {
-            setLoading(false);
-            setRefreshing(false);
+        if (inFlightLoadRef.current) {
+            return inFlightLoadRef.current;
         }
+
+        const task = (async () => {
+            setNetworkError(false);
+            try {
+                const currentCoords = coordsRef.current;
+                const [active, available, food, grocery] = await Promise.all([
+                    DriverService.getActiveRide(driver.id),
+                    DriverService.getAvailableRides(serviceTypes, currentCoords.lat, currentCoords.lng),
+                    isBikeDriver ? FoodDriverService.getAvailableOrders(currentCoords.lat, currentCoords.lng) : Promise.resolve([]),
+                    isBikeDriver ? GroceryDriverService.getAvailableOrders(currentCoords.lat, currentCoords.lng) : Promise.resolve([]),
+                ]);
+                setActiveRide(active);
+                if (!active) {
+                    setAvailableRides(available);
+                    setAvailableFoodOrders(food);
+                    setAvailableGroceryOrders(grocery);
+                }
+            } catch (e: any) {
+                if (e.message === 'NETWORK_ERROR') setNetworkError(true);
+            } finally {
+                setLoading(false);
+                setRefreshing(false);
+                inFlightLoadRef.current = null;
+            }
+        })();
+
+        inFlightLoadRef.current = task;
+        return task;
     }, [driver?.id, serviceTypes.join(','), isBikeDriver]);
 
     useEffect(() => {
@@ -556,8 +586,27 @@ export default function BookingsScreen() {
 
     if (loading) {
         return (
-            <View style={[styles.container, styles.center, { paddingTop: insets.top }]}>
-                <ActivityIndicator size="large" color={colors.primary} />
+            <View style={[styles.container, { paddingTop: insets.top }]} accessibilityRole="progressbar" accessibilityLabel="Loading dispatch feed">
+                <View style={styles.header}>
+                    <View style={{ flex: 1, gap: 6 }}>
+                        <View style={{ width: 140, height: 18, borderRadius: 6, backgroundColor: colors.border }} />
+                        <View style={{ width: 110, height: 12, borderRadius: 5, backgroundColor: colors.border }} />
+                    </View>
+                    <View style={{ width: 92, height: 36, borderRadius: 12, backgroundColor: colors.border }} />
+                </View>
+                <View style={styles.scroll}>
+                    {[1, 2].map((idx) => (
+                        <View key={idx} style={styles.rideCard}>
+                            <View style={styles.rideCardHeader}>
+                                <View style={{ width: 110, height: 24, borderRadius: 12, backgroundColor: colors.background }} />
+                                <View style={{ width: 64, height: 24, borderRadius: 8, backgroundColor: colors.background }} />
+                            </View>
+                            <View style={{ width: '90%', height: 14, borderRadius: 6, backgroundColor: colors.background, marginBottom: 10 }} />
+                            <View style={{ width: '75%', height: 14, borderRadius: 6, backgroundColor: colors.background, marginBottom: 16 }} />
+                            <View style={{ width: '100%', height: 48, borderRadius: 14, backgroundColor: colors.background }} />
+                        </View>
+                    ))}
+                </View>
             </View>
         );
     }
@@ -575,7 +624,28 @@ export default function BookingsScreen() {
                     </Text>
                 </View>
                 <View style={styles.headerRight}>
-                    <TouchableOpacity style={styles.langBadge} onPress={toggleLanguage}>
+                    <TouchableOpacity
+                        style={styles.zoneMapBtn}
+                        onPress={() =>
+                            setMapModalState({
+                                visible: true,
+                                title: 'Punjai Puliyampatti Zone Map',
+                                pickup: null,
+                                drop: null,
+                                initialZoomOut: true,
+                            })
+                        }
+                        accessibilityRole="button"
+                        accessibilityLabel="Open zone villages map"
+                    >
+                        <Feather name="map" size={16} color={colors.primary} />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.langBadge}
+                        onPress={toggleLanguage}
+                        accessibilityRole="button"
+                        accessibilityLabel={i18n.language === 'en' ? 'Switch to Tamil' : 'Switch to English'}
+                    >
                         <Text style={styles.langBadgeText}>{i18n.language === 'en' ? 'தமிழ்' : 'EN'}</Text>
                     </TouchableOpacity>
                     <View style={styles.onlineToggle}>
@@ -717,12 +787,24 @@ export default function BookingsScreen() {
                                     <View style={styles.routeSection}>
                                         <View style={styles.routeRow}>
                                             <View style={[styles.routeDot, { backgroundColor: colors.success }]} />
-                                            <Text style={styles.routeAddress} numberOfLines={2}>{ride.pickup_address}</Text>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={styles.routeAddress} numberOfLines={2}>{ride.pickup_address}</Text>
+                                                {(() => {
+                                                    const loc = getNearestLocalityLabel(ride.pickup_location?.latitude, ride.pickup_location?.longitude, pois);
+                                                    return loc ? <Text style={styles.poiContextText}>📍 {loc}</Text> : null;
+                                                })()}
+                                            </View>
                                         </View>
                                         <View style={styles.routeLine} />
                                         <View style={styles.routeRow}>
                                             <View style={[styles.routeDot, { backgroundColor: colors.error }]} />
-                                            <Text style={styles.routeAddress} numberOfLines={2}>{ride.drop_address}</Text>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={styles.routeAddress} numberOfLines={2}>{ride.drop_address}</Text>
+                                                {(() => {
+                                                    const loc = getNearestLocalityLabel(ride.drop_location?.latitude, ride.drop_location?.longitude, pois);
+                                                    return loc ? <Text style={styles.poiContextText}>🏁 {loc}</Text> : null;
+                                                })()}
+                                            </View>
                                         </View>
                                     </View>
 
@@ -739,6 +821,33 @@ export default function BookingsScreen() {
                                                     <Feather name="navigation" size={14} color={colors.primary} />
                                                     <Text style={[styles.statText, { color: colors.primary }]}>{pickupDist}</Text>
                                                 </View>
+                                            </>
+                                        )}
+
+                                        {(ride.pickup_location?.latitude != null || ride.drop_location?.latitude != null) && (
+                                            <>
+                                                <View style={styles.statDivider} />
+                                                <TouchableOpacity
+                                                    style={styles.mapChipBtn}
+                                                    onPress={() =>
+                                                        setMapModalState({
+                                                            visible: true,
+                                                            title: `${svc.label} Route Overview`,
+                                                            pickup: ride.pickup_location?.latitude
+                                                                ? { lat: ride.pickup_location.latitude, lng: ride.pickup_location.longitude, label: ride.pickup_address }
+                                                                : null,
+                                                            drop: ride.drop_location?.latitude
+                                                                ? { lat: ride.drop_location.latitude, lng: ride.drop_location.longitude, label: ride.drop_address }
+                                                                : null,
+                                                            initialZoomOut: false,
+                                                        })
+                                                    }
+                                                    accessibilityRole="button"
+                                                    accessibilityLabel="View ride route on map"
+                                                >
+                                                    <Feather name="map" size={13} color={colors.primary} />
+                                                    <Text style={styles.mapChipText}>Map</Text>
+                                                </TouchableOpacity>
                                             </>
                                         )}
                                     </View>
@@ -820,7 +929,13 @@ export default function BookingsScreen() {
                                     )}
                                     <View style={styles.routeRow}>
                                         <View style={[styles.routeDot, { backgroundColor: '#10B981' }]} />
-                                        <Text style={styles.routeAddress} numberOfLines={2}>{fOrder.delivery_address}</Text>
+                                        <View style={{ flex: 1 }}>
+                                            <Text style={styles.routeAddress} numberOfLines={2}>{fOrder.delivery_address}</Text>
+                                            {(() => {
+                                                const loc = getNearestLocalityLabel(fOrder.delivery_lat, fOrder.delivery_lng, pois);
+                                                return loc ? <Text style={styles.poiContextText}>🏁 {loc}</Text> : null;
+                                            })()}
+                                        </View>
                                     </View>
                                 </View>
 
@@ -836,6 +951,36 @@ export default function BookingsScreen() {
                                             {isBatch ? 'Full Multi-Stop Payout' : 'Direct Payout'}
                                         </Text>
                                     </View>
+                                    {(fOrder.store_lat || fOrder.store?.latitude || fOrder.delivery_lat) && (
+                                        <>
+                                            <View style={styles.statDivider} />
+                                            <TouchableOpacity
+                                                style={styles.mapChipBtn}
+                                                onPress={() =>
+                                                    setMapModalState({
+                                                        visible: true,
+                                                        title: 'Food Delivery Route Overview',
+                                                        pickup: (fOrder.store_lat ?? fOrder.store?.latitude)
+                                                            ? {
+                                                                  lat: Number(fOrder.store_lat ?? fOrder.store?.latitude),
+                                                                  lng: Number(fOrder.store_lng ?? fOrder.store?.longitude),
+                                                                  label: fOrder.store?.name || 'Restaurant',
+                                                              }
+                                                            : null,
+                                                        drop: fOrder.delivery_lat
+                                                            ? { lat: Number(fOrder.delivery_lat), lng: Number(fOrder.delivery_lng), label: fOrder.delivery_address }
+                                                            : null,
+                                                        initialZoomOut: false,
+                                                    })
+                                                }
+                                                accessibilityRole="button"
+                                                accessibilityLabel="View food route on map"
+                                            >
+                                                <Feather name="map" size={13} color={colors.primary} />
+                                                <Text style={styles.mapChipText}>Map</Text>
+                                            </TouchableOpacity>
+                                        </>
+                                    )}
                                 </View>
 
                                 <TouchableOpacity
@@ -910,7 +1055,13 @@ export default function BookingsScreen() {
                                     )}
                                     <View style={styles.routeRow}>
                                         <View style={[styles.routeDot, { backgroundColor: '#10B981' }]} />
-                                        <Text style={styles.routeAddress} numberOfLines={2}>{gOrder.delivery_address}</Text>
+                                        <View style={{ flex: 1 }}>
+                                            <Text style={styles.routeAddress} numberOfLines={2}>{gOrder.delivery_address}</Text>
+                                            {(() => {
+                                                const loc = getNearestLocalityLabel(gOrder.delivery_lat, gOrder.delivery_lng, pois);
+                                                return loc ? <Text style={styles.poiContextText}>🏁 {loc}</Text> : null;
+                                            })()}
+                                        </View>
                                     </View>
                                 </View>
 
@@ -926,6 +1077,36 @@ export default function BookingsScreen() {
                                             {isBatch ? 'Full Multi-Stop Payout' : 'Direct Payout'}
                                         </Text>
                                     </View>
+                                    {(gOrder.store_lat || gOrder.store?.latitude || gOrder.delivery_lat) && (
+                                        <>
+                                            <View style={styles.statDivider} />
+                                            <TouchableOpacity
+                                                style={styles.mapChipBtn}
+                                                onPress={() =>
+                                                    setMapModalState({
+                                                        visible: true,
+                                                        title: 'Grocery Delivery Route Overview',
+                                                        pickup: (gOrder.store_lat ?? gOrder.store?.latitude)
+                                                            ? {
+                                                                  lat: Number(gOrder.store_lat ?? gOrder.store?.latitude),
+                                                                  lng: Number(gOrder.store_lng ?? gOrder.store?.longitude),
+                                                                  label: gOrder.store?.name || 'Supermarket',
+                                                              }
+                                                            : null,
+                                                        drop: gOrder.delivery_lat
+                                                            ? { lat: Number(gOrder.delivery_lat), lng: Number(gOrder.delivery_lng), label: gOrder.delivery_address }
+                                                            : null,
+                                                        initialZoomOut: false,
+                                                    })
+                                                }
+                                                accessibilityRole="button"
+                                                accessibilityLabel="View grocery route on map"
+                                            >
+                                                <Feather name="map" size={13} color={colors.primary} />
+                                                <Text style={styles.mapChipText}>Map</Text>
+                                            </TouchableOpacity>
+                                        </>
+                                    )}
                                 </View>
 
                                 <TouchableOpacity
@@ -984,6 +1165,16 @@ export default function BookingsScreen() {
                     </View>
                 </View>
             </ScrollView>
+
+            <RouteOverviewMapModal
+                visible={mapModalState.visible}
+                onClose={() => setMapModalState((prev) => ({ ...prev, visible: false }))}
+                title={mapModalState.title}
+                pickup={mapModalState.pickup}
+                drop={mapModalState.drop}
+                driverCoords={{ lat: driverLat, lng: driverLng }}
+                initialZoomOut={mapModalState.initialZoomOut}
+            />
         </View>
     );
 }
@@ -999,12 +1190,24 @@ const styles = StyleSheet.create({
     },
     greeting: { fontFamily: Fonts.bold, fontSize: 17, color: colors.text },
     ratingRow: { fontFamily: Fonts.regular, fontSize: 13, color: colors.textSecondary, marginTop: 2 },
-    headerRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-    langBadge: {
-        backgroundColor: colors.background, paddingHorizontal: 10, paddingVertical: 5,
-        borderRadius: 8, borderWidth: 1, borderColor: colors.border,
+    headerRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    zoneMapBtn: {
+        minWidth: 44, minHeight: 44, borderRadius: 12,
+        backgroundColor: colors.primaryLight, alignItems: 'center', justifyContent: 'center',
+        borderWidth: 1, borderColor: colors.primary + '30',
     },
-    langBadgeText: { fontFamily: Fonts.bold, fontSize: 11, color: colors.text },
+    langBadge: {
+        backgroundColor: colors.background, paddingHorizontal: 12, minHeight: 44,
+        borderRadius: 10, borderWidth: 1, borderColor: colors.border, justifyContent: 'center', alignItems: 'center',
+    },
+    langBadgeText: { fontFamily: Fonts.bold, fontSize: 12, color: colors.text },
+    poiContextText: { fontFamily: Fonts.medium, fontSize: 11, color: colors.primary, marginTop: 2 },
+    mapChipBtn: {
+        flexDirection: 'row', alignItems: 'center', gap: 4,
+        backgroundColor: colors.primaryLight, paddingHorizontal: 10, paddingVertical: 6,
+        borderRadius: 10, minHeight: 34,
+    },
+    mapChipText: { fontFamily: Fonts.bold, fontSize: 12, color: colors.primary },
     onlineToggle: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     onlineLabel: { fontFamily: Fonts.medium, fontSize: 13, color: colors.textMuted },
     onlineLabelActive: { color: colors.success },
